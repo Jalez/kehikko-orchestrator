@@ -55,3 +55,25 @@ test('a press that is not a choice is refused and nothing is written', () => {
   expect(result.current[1]({ item: 'sort' })).toBe('This container has no such item.')
   expect(host.remembered).toEqual([])
 })
+
+test('a kehikko swap keeps the space’s choice: the host keeps it per instance key (protocol 2.133.0)', () => {
+  /* As the host does since 2.133.0: one kept value per instance (`<space>:<module>`), whatever kehikko shows it. */
+  const store = new Map<string, unknown>()
+  const on = (instance: string, _kehikko: string) => ({
+    get kept() {
+      return store.get(instance) ?? null
+    },
+    read: () => ({ kept: store.get(instance) ?? null }),
+    remember: (next: never) => void store.set(instance, next),
+  })
+  let at = on('billing:kehikot.orchestrator', 'aaaa1111')
+  const { result, rerender } = renderHook(() => useView(at))
+  act(() => void result.current[1]({ item: 'view', value: 'questions' }))
+  at = on('billing:kehikot.orchestrator', 'bbbb2222')
+  rerender()
+  expect(result.current[0]).toBe('questions')
+  /* Another space is another instance, with its own choice. */
+  at = on('other:kehikot.orchestrator', 'bbbb2222')
+  rerender()
+  expect(result.current[0]).toBe('all')
+})
