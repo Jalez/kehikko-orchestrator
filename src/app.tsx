@@ -49,11 +49,6 @@ export interface Bridge {
   epic: string | null
   kehikko: string | null
   visible: boolean
-  /**
-   * The print of the host's news of messages (`newsStamp` over `CONTENT_MESSAGES`, protocol 2.146.0): it moves when a
-   * message was sent or cleared, and the page reads again then, never on a clock.
-   */
-  news: string
 }
 
 /** Where this module remembers whom it introduced itself to (its own server, `/api/introduced`). */
@@ -74,7 +69,12 @@ export const serverIntroStore: IntroStore = {
 
 const refusedWords = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
-export function Orchestrator({ bridge, store = serverIntroStore, view, now: clock = Date.now }: { bridge: Bridge; store?: IntroStore; view: View; now?: () => number }) {
+/**
+ * `news`: the print of the host's news of messages (`newsStamp` over `CONTENT_MESSAGES`, protocol 2.146.0). It moves when
+ * a message was sent or cleared, and the page reads again then, never on a clock. Beside the bridge, not in it, so news
+ * leaves the bridge, and everything keyed on it, as it was.
+ */
+export function Orchestrator({ bridge, news = '', store = serverIntroStore, view, now: clock = Date.now }: { bridge: Bridge; news?: string; store?: IntroStore; view: View; now?: () => number }) {
   const [messages, setMessages] = useState<AgentMessage[]>([])
   const [open, setOpen] = useState<string | null>(null)
   const [targetIndex, setTargetIndex] = useState(0)
@@ -93,7 +93,11 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
 
   /* ---- reading ---- */
 
+  /* The latest bridge, read by `read`: a new bridge (the page shown or hidden) is no reason to read everything again. */
+  const bridgeRef = useRef(bridge)
+  bridgeRef.current = bridge
   const read = useCallback(async () => {
+    const bridge = bridgeRef.current
     try {
       const fresh: AgentMessage[] = []
       let since: number | undefined = last.current || undefined
@@ -118,7 +122,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
     }
     setNow(clock())
     setLoaded(true)
-  }, [bridge, clock])
+  }, [clock])
 
   useEffect(() => {
     last.current = 0
@@ -127,7 +131,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
   }, [project, read])
 
   /* Read again when the host says the messages moved: once per burst, and while hidden once when shown again (`useNews`). */
-  useNews(bridge.news, bridge.visible, () => void read())
+  useNews(news, bridge.visible, () => void read())
 
   /* ---- the introduction: announced at this kehikko; the host hands each session at most one, ever ---- */
 
@@ -358,9 +362,8 @@ export function App() {
       epic,
       kehikko: kehikko?.key ?? null,
       visible,
-      news,
     }),
-    [request, header, footer, activity, ready, projectId, epic, kehikko?.key, visible, news],
+    [request, header, footer, activity, ready, projectId, epic, kehikko?.key, visible],
   )
-  return <Orchestrator bridge={bridge} view={view} />
+  return <Orchestrator bridge={bridge} news={news} view={view} />
 }

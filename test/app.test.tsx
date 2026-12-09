@@ -65,7 +65,6 @@ function standIn(start: AgentMessage[], introduced: string[] = []) {
     epic: 'methods',
     kehikko: 'writing',
     visible: false,
-    news: '',
   }
   const store: IntroStore = {
     read: async () => ({ sessions: Object.fromEntries(introduced.map((key) => [key, 1])), places: {} }),
@@ -172,9 +171,14 @@ describe('the Orchestrator page', () => {
   })
 
   test('reads again only when the host’s news of messages moves: once per burst, never for the same news, and not while hidden', async () => {
-    const host = standIn([message({ body: 'first' })])
+    const opening = message({ body: 'first' })
+    const host = standIn([opening])
     const reads = () => host.asked.filter((one) => one.method === 'messages.mine').length
-    const page = (news: string, visible: boolean) => <Orchestrator bridge={{ ...host.bridge, news, visible }} store={host.store} view="all" now={() => NOW} />
+    const shown = { ...host.bridge, visible: true }
+    const hidden = { ...host.bridge, visible: false }
+    /* One clock for every render, as the page's own `Date.now` is. */
+    const clock = () => NOW
+    const page = (news: string, visible: boolean) => <Orchestrator bridge={visible ? shown : hidden} news={news} store={host.store} view="all" now={clock} />
     const { rerender } = render(page('messages * 1', true))
     await settle()
     const first = reads()
@@ -190,7 +194,8 @@ describe('the Orchestrator page', () => {
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
     await settle()
     expect(reads()).toBe(first + 1)
-    expect(document.body.textContent).toContain('second')
+    /* Only what is new since the last message read is asked for. */
+    expect(host.asked.filter((one) => one.method === 'messages.mine').at(-1)?.params).toEqual({ since: opening.id })
     /* Hidden: news waits, and is read once when the page is shown again. */
     rerender(page('messages * 4', false))
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
