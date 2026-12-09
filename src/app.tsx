@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { messageMineResult, messageSendResult, type AgentMessage } from 'kehikot-module-protocol'
+import { CONTENT_MESSAGES, messageMineResult, messageSendResult, newsStamp, type AgentMessage } from 'kehikot-module-protocol'
 import { ask } from 'kehikot-module-protocol/client'
-import { useHost, useKept, type KeepsFor } from 'kehikot-module-protocol/client/react'
+import { useHost, useKept, useNews, type KeepsFor } from 'kehikot-module-protocol/client/react'
 
 import { ID } from '../manifest.ts'
 import {
@@ -37,9 +37,6 @@ import { Board, Composer, QuestionCard, ThreadList, ThreadView, type Choose } fr
  * footer says how many questions wait and how many agents work.
  */
 
-/** How often the page reads new messages while it is on screen. The host offers a module no push for them. */
-export const READ_EVERY_MS = 4000
-
 /** What the page needs from the host: the protocol's `useHost`, narrowed, so a test can stand in. */
 export interface Bridge {
   request(method: string, params?: Record<string, unknown>): Promise<unknown>
@@ -52,6 +49,11 @@ export interface Bridge {
   epic: string | null
   kehikko: string | null
   visible: boolean
+  /**
+   * The print of the host's news of messages (`newsStamp` over `CONTENT_MESSAGES`, protocol 2.146.0): it moves when a
+   * message was sent or cleared, and the page reads again then, never on a clock.
+   */
+  news: string
 }
 
 /** Where this module remembers whom it introduced itself to (its own server, `/api/introduced`). */
@@ -124,11 +126,8 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
     void read()
   }, [project, read])
 
-  useEffect(() => {
-    if (!bridge.visible) return
-    const timer = setInterval(() => void read(), READ_EVERY_MS)
-    return () => clearInterval(timer)
-  }, [bridge.visible, read])
+  /* Read again when the host says the messages moved: once per burst, and while hidden once when shown again (`useNews`). */
+  useNews(bridge.news, bridge.visible, () => void read())
 
   /* ---- the introduction: announced at this kehikko; the host hands each session at most one, ever ---- */
 
@@ -347,6 +346,7 @@ export function App() {
   const [view, press] = useView(host)
   pressed.current = press
   const { request, header, footer, activity, ready, projectId, epic, kehikko, visible } = host
+  const news = newsStamp(host.context, { topics: [CONTENT_MESSAGES] })
   const bridge = useMemo<Bridge>(
     () => ({
       request: (method, params = {}) => request(method, params),
@@ -358,8 +358,9 @@ export function App() {
       epic,
       kehikko: kehikko?.key ?? null,
       visible,
+      news,
     }),
-    [request, header, footer, activity, ready, projectId, epic, kehikko?.key, visible],
+    [request, header, footer, activity, ready, projectId, epic, kehikko?.key, visible, news],
   )
   return <Orchestrator bridge={bridge} view={view} />
 }

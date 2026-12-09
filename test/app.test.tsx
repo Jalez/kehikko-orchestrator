@@ -65,6 +65,7 @@ function standIn(start: AgentMessage[], introduced: string[] = []) {
     epic: 'methods',
     kehikko: 'writing',
     visible: false,
+    news: '',
   }
   const store: IntroStore = {
     read: async () => ({ sessions: Object.fromEntries(introduced.map((key) => [key, 1])), places: {} }),
@@ -168,5 +169,34 @@ describe('the Orchestrator page', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Yes' })[0]!)
     await settle()
     expect(screen.getByRole('status').textContent).toContain('Settings › Modules › Agent Questions')
+  })
+
+  test('reads again only when the host’s news of messages moves: once per burst, never for the same news, and not while hidden', async () => {
+    const host = standIn([message({ body: 'first' })])
+    const reads = () => host.asked.filter((one) => one.method === 'messages.mine').length
+    const page = (news: string, visible: boolean) => <Orchestrator bridge={{ ...host.bridge, news, visible }} store={host.store} view="all" now={() => NOW} />
+    const { rerender } = render(page('messages * 1', true))
+    await settle()
+    const first = reads()
+    expect(first).toBe(1)
+    /* Nothing moved: no read, however long it stays on screen. */
+    rerender(page('messages * 1', true))
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
+    expect(reads()).toBe(first)
+    /* A burst of news is one read, and the new message is drawn. */
+    host.kept.push(message({ body: 'second' }))
+    rerender(page('messages * 2', true))
+    rerender(page('messages * 3', true))
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
+    await settle()
+    expect(reads()).toBe(first + 1)
+    expect(document.body.textContent).toContain('second')
+    /* Hidden: news waits, and is read once when the page is shown again. */
+    rerender(page('messages * 4', false))
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
+    expect(reads()).toBe(first + 1)
+    rerender(page('messages * 4', true))
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
+    expect(reads()).toBe(first + 2)
   })
 })
