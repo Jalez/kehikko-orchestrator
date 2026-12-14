@@ -48,8 +48,20 @@ export function Choices({ question, thread, choose, busy }: { question: AgentMes
   )
 }
 
+/** Why the person's answer to a question was not sent (#834), said on the question itself; nothing when it was. */
+export type NotSent = Readonly<Record<number, string>>
+
+function NotSentLine({ why }: { why: string | undefined }) {
+  if (!why) return null
+  return (
+    <p className="text-destructive mt-1 text-xs break-words" role="alert">
+      {why}
+    </p>
+  )
+}
+
 /** The oldest waiting question, with its choices: what a container folded small shows. */
-export function QuestionCard({ thread, question, choose, busy, now, onOpen }: { thread: Thread; question: AgentMessage; choose: Choose; busy: boolean; now: number; onOpen?: () => void }) {
+export function QuestionCard({ thread, question, choose, busy, notSent = {}, now, onOpen }: { thread: Thread; question: AgentMessage; choose: Choose; busy: boolean; notSent?: NotSent; now: number; onOpen?: () => void }) {
   return (
     <article className="border-border bg-card rounded-md border p-2 text-sm" data-question={question.id} aria-label={`Question from ${thread.name}`}>
       <header className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
@@ -59,6 +71,7 @@ export function QuestionCard({ thread, question, choose, busy, now, onOpen }: { 
       </header>
       <p className="mt-1 break-words whitespace-pre-wrap">{question.body}</p>
       <Choices question={question} thread={thread} choose={choose} busy={busy} />
+      <NotSentLine why={notSent[question.id]} />
       {onOpen ? (
         <Button size="xs" variant="link" className="mt-1 h-auto px-0" onClick={onOpen}>
           Answer in words
@@ -111,7 +124,7 @@ function kindWords(message: AgentMessage): string | null {
   return null
 }
 
-export function ThreadView({ thread, choose, busy, now }: { thread: Thread; choose: Choose; busy: boolean; now: number }) {
+export function ThreadView({ thread, choose, busy, notSent = {}, now }: { thread: Thread; choose: Choose; busy: boolean; notSent?: NotSent; now: number }) {
   const answered = new Map(thread.questions.map((one) => [one.message.id, one.answer]))
   return (
     <section aria-label={`Conversation with ${thread.name}`} className="flex min-w-0 flex-col gap-2 p-3">
@@ -141,7 +154,10 @@ export function ThreadView({ thread, choose, busy, now }: { thread: Thread; choo
                   answer ? (
                     <p className="text-muted-foreground mt-1 text-xs">Answered: {answer.body}</p>
                   ) : (
-                    <Choices question={message} thread={thread} choose={choose} busy={busy} />
+                    <>
+                      <Choices question={message} thread={thread} choose={choose} busy={busy} />
+                      <NotSentLine why={notSent[message.id]} />
+                    </>
                   )
                 ) : null}
               </div>
