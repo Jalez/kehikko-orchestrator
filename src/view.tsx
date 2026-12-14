@@ -43,11 +43,24 @@ export interface Refusal {
   why: string
   setting: boolean
 }
+/** What the person can do about a question besides answering it, and what became of their answer. */
 export interface Refusals {
   of(question: number): Refusal | null
   openSetting(): void
+  /** Take a question off the list without answering it (#840). The session is not told. */
+  dismiss(question: AgentMessage): void
 }
-export const RefusalsContext = createContext<Refusals>({ of: () => null, openSetting: () => {} })
+export const RefusalsContext = createContext<Refusals>({ of: () => null, openSetting: () => {}, dismiss: () => {} })
+
+/** Dismiss: the person's way to clear a question that no longer applies or was answered elsewhere (#840). */
+function Dismiss({ question }: { question: AgentMessage }) {
+  const { dismiss } = useContext(RefusalsContext)
+  return (
+    <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => dismiss(question)} title="Take it off the list without answering. The session is not told." data-dismiss={question.id}>
+      Dismiss
+    </Button>
+  )
+}
 
 /** What became of the person's last answer to this question, when it was not sent. */
 export function NotSent({ question }: { question: AgentMessage }) {
@@ -70,7 +83,6 @@ export function NotSent({ question }: { question: AgentMessage }) {
 
 /** A question's choices, as buttons; nothing for one already answered. Why the last answer was not sent, under them. */
 export function Choices({ question, thread, choose, busy }: { question: AgentMessage; thread: Thread; choose: Choose; busy: boolean }) {
-  if (!question.choices.length) return <NotSent question={question} />
   return (
     <>
       <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label={`Answers to ${thread.name}’s question`}>
@@ -79,6 +91,7 @@ export function Choices({ question, thread, choose, busy }: { question: AgentMes
             {choice}
           </Button>
         ))}
+        <Dismiss question={question} />
       </div>
       <NotSent question={question} />
     </>
@@ -150,6 +163,7 @@ function kindWords(message: AgentMessage): string | null {
 
 export function ThreadView({ thread, choose, busy, now }: { thread: Thread; choose: Choose; busy: boolean; now: number }) {
   const answered = new Map(thread.questions.map((one) => [one.message.id, one.answer]))
+  const dismissed = new Set(thread.questions.filter((one) => one.dismissed).map((one) => one.message.id))
   return (
     <section aria-label={`Conversation with ${thread.name}`} className="flex min-w-0 flex-col gap-2 p-3">
       <header className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -177,6 +191,8 @@ export function ThreadView({ thread, choose, busy, now }: { thread: Thread; choo
                 {message.kind === 'question' && !mine ? (
                   answer ? (
                     <p className="text-muted-foreground mt-1 text-xs">Answered: {answer.body}</p>
+                  ) : dismissed.has(message.id) ? (
+                    <p className="text-muted-foreground mt-1 text-xs">Dismissed</p>
                   ) : (
                     <Choices question={message} thread={thread} choose={choose} busy={busy} />
                   )

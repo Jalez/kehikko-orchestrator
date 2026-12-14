@@ -57,7 +57,12 @@ export interface Question {
   message: AgentMessage
   /** The answer, when the person gave one: their message that says `replyTo` this one. */
   answer: AgentMessage | null
+  /** The person dismissed it here without answering (#840): it no longer waits. */
+  dismissed: boolean
 }
+
+/** Whether a question still waits for the person: not answered, not dismissed. */
+export const isOpen = (one: Question): boolean => !one.answer && !one.dismissed
 
 export interface Thread {
   key: string
@@ -104,7 +109,7 @@ const answers = (question: AgentMessage, all: readonly AgentMessage[]): AgentMes
  * wrote to it or was written to, and one for everyone. Introductions are not drawn as messages. Ordered:
  * a thread with a question waiting first (the longest waiting first), then the most recent.
  */
-export function threadsOf(messages: readonly AgentMessage[], now: number): Thread[] {
+export function threadsOf(messages: readonly AgentMessage[], now: number, dismissed: ReadonlySet<number> = new Set()): Thread[] {
   const byKey = new Map<string, Thread>()
   for (const message of messages) {
     if (message.once && message.from.module === ID) continue
@@ -121,12 +126,12 @@ export function threadsOf(messages: readonly AgentMessage[], now: number): Threa
     if (message.from.module !== ID) {
       thread.name = message.from.name || message.from.module
       thread.place = { epic: message.from.place.epic, kehikko: message.from.place.kehikko }
-      if (message.kind === 'question') thread.questions.push({ message, answer: answers(message, messages) })
+      if (message.kind === 'question') thread.questions.push({ message, answer: answers(message, messages), dismissed: dismissed.has(message.id) })
       if (message.kind === 'report') thread.report = message
     }
   }
   for (const thread of byKey.values()) {
-    const open = thread.questions.filter((one) => !one.answer)
+    const open = thread.questions.filter(isOpen)
     thread.waitingSince = open.length ? at(open[0]!.message) : null
     thread.state = open.length ? 'asks' : thread.report && now - at(thread.report) < WORKING_FOR_MS ? 'working' : 'quiet'
   }
@@ -140,7 +145,7 @@ export function threadsOf(messages: readonly AgentMessage[], now: number): Threa
 /** Every question still waiting, oldest first, with its thread. */
 export function waiting(threads: readonly Thread[]): Array<{ thread: Thread; question: AgentMessage }> {
   return threads
-    .flatMap((thread) => thread.questions.filter((one) => !one.answer).map((one) => ({ thread, question: one.message })))
+    .flatMap((thread) => thread.questions.filter(isOpen).map((one) => ({ thread, question: one.message })))
     .sort((a, b) => at(a.question) - at(b.question))
 }
 
@@ -148,7 +153,7 @@ export function waiting(threads: readonly Thread[]): Array<{ thread: Thread; que
 export const working = (threads: readonly Thread[]): Thread[] => threads.filter((one) => one.state === 'working')
 
 /** The newest question in a thread still waiting, which typed words answer. */
-export const openQuestion = (thread: Thread): AgentMessage | null => thread.questions.filter((one) => !one.answer).at(-1)?.message ?? null
+export const openQuestion = (thread: Thread): AgentMessage | null => thread.questions.filter(isOpen).at(-1)?.message ?? null
 
 /** The sessions that already know this module: they wrote to it. */
 export const knowsUs = (messages: readonly AgentMessage[]): string[] =>

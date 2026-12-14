@@ -56,14 +56,14 @@ export interface Bridge {
 
 /** Where this module remembers whom it introduced itself to (its own server, `/api/introduced`). */
 export interface IntroStore {
-  read(project: string): Promise<{ sessions: Record<string, number>; places: Record<string, number> }>
-  note(project: string, add: { sessions?: string[]; places?: string[] }): Promise<void>
+  read(project: string): Promise<{ sessions: Record<string, number>; places: Record<string, number>; dismissed?: Record<string, number> }>
+  note(project: string, add: { sessions?: string[]; places?: string[]; dismissed?: string[] }): Promise<void>
 }
 
 export const serverIntroStore: IntroStore = {
   async read(project) {
-    const asked = await ask<{ sessions?: Record<string, number>; places?: Record<string, number> }>('/api/introduced', { query: { project } })
-    return asked.ok ? { sessions: asked.body.sessions ?? {}, places: asked.body.places ?? {} } : { sessions: {}, places: {} }
+    const asked = await ask<{ sessions?: Record<string, number>; places?: Record<string, number>; dismissed?: Record<string, number> }>('/api/introduced', { query: { project } })
+    return asked.ok ? { sessions: asked.body.sessions ?? {}, places: asked.body.places ?? {}, dismissed: asked.body.dismissed ?? {} } : { sessions: {}, places: {} }
   },
   async note(project, add) {
     await ask('/api/introduced', { body: { project, ...add } })
@@ -81,6 +81,8 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
   const [trouble, setTrouble] = useState<string | null>(null)
   /* Why the person's last answer to a question was not sent, by the question's id: said on the question (#834). */
   const [refused, setRefused] = useState<ReadonlyMap<number, Refusal>>(new Map())
+  /* The questions the person dismissed without answering (#840), kept in this module's machine folder. */
+  const [dismissed, setDismissed] = useState<ReadonlySet<number>>(new Set())
   const [now, setNow] = useState(() => clock())
   /* Whether the first read of the messages has come back, or failed. */
   const [loaded, setLoaded] = useState(false)
@@ -141,6 +143,8 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
       const known = await store.read(project).catch(() => ({ sessions: {}, places: {} }))
       if (gone) return
       for (const key of Object.keys(known.sessions)) introduced.current.add(key)
+      const kept = Object.keys(('dismissed' in known && known.dismissed) || {}).map(Number).filter(Number.isFinite)
+      if (kept.length) setDismissed((was) => new Set([...was, ...kept]))
       if (!shouldAnnounce(known.places, bridge.kehikko, clock())) return
       try {
         const sent = messageSendResult.parse(await bridge.request('messages.post', { to: { place: { kehikko: bridge.kehikko } }, once: true, body: INTRO }))
@@ -165,7 +169,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
 
   /* ---- what is decided ---- */
 
-  const threads = useMemo(() => threadsOf(messages, now), [messages, now])
+  const threads = useMemo(() => threadsOf(messages, now, dismissed), [messages, now, dismissed])
   const visibleThreads = useMemo(() => shown(threads, view), [threads, view])
   const openThread = threads.find((one) => one.key === open) ?? null
 
@@ -208,8 +212,12 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
       openSetting: () => {
         void bridge.request('settings.open', { key: PERSON_MESSAGES_SETTING.key }).catch(() => setSaid(NOT_ALLOWED))
       },
+      dismiss: (question) => {
+        setDismissed((was) => new Set([...was, question.id]))
+        if (project) void store.note(project, { dismissed: [String(question.id)] }).catch(() => {})
+      },
     }),
-    [refused, bridge],
+    [refused, bridge, project, store],
   )
 
   const sayAsPerson = useCallback(
@@ -279,12 +287,16 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
   /* ---- drawing, by how much fits ---- */
 
   if (level === 'glance') {
-    const first = asks[0]
     return (
       <RefusalsContext.Provider value={refusals}>
       <div data-kehikot-page ref={rootRef} data-kehikot-scroll className="text-foreground h-full overflow-auto p-2" data-level="glance">
-        {first ? (
-          <QuestionCard thread={first.thread} question={first.question} choose={choose} busy={busy} now={now} />
+        {asks.length ? (
+          <section aria-label="Questions waiting" className="flex flex-col gap-2">
+            {asks.length > 1 ? <p className="text-muted-foreground text-xs">{asks.length} questions waiting</p> : null}
+            {asks.map(({ thread, question }) => (
+              <QuestionCard key={question.id} thread={thread} question={question} choose={choose} busy={busy} now={now} />
+            ))}
+          </section>
         ) : (
           <p className="text-muted-foreground text-sm">No questions waiting. {working(threads).length} working.</p>
         )}
@@ -297,7 +309,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
     <>
       {asks.length && !openThread ? (
         <section aria-label="Questions waiting" className="flex flex-col gap-2 p-2">
-          {asks.slice(0, 3).map(({ thread, question }) => (
+          {asks.map(({ thread, question }) => (
             <QuestionCard key={question.id} thread={thread} question={question} choose={choose} busy={busy} now={now} onOpen={() => setOpen(thread.key)} />
           ))}
         </section>
