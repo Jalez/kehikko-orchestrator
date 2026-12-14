@@ -78,6 +78,8 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
   const [targetIndex, setTargetIndex] = useState(0)
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
+  /* Why the person's answer to a question was not sent, by the question's id: said on that question, where they pressed (#834). */
+  const [notSent, setNotSent] = useState<Record<number, string>>({})
   const [trouble, setTrouble] = useState<string | null>(null)
   const [now, setNow] = useState(() => clock())
   /* Whether the first read of the messages has come back, or failed. */
@@ -190,6 +192,12 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
 
   /* ---- sending, as the person ---- */
 
+  /* A refusal is said under the composer and, for an answer, on its question too: a container folded small draws no composer. */
+  const refused = useCallback((answering: AgentMessage | null, words: string) => {
+    setSaid(words)
+    if (answering) setNotSent((was) => ({ ...was, [answering.id]: words }))
+  }, [])
+
   const sayAsPerson = useCallback(
     async (target: Target, body: string, answering: AgentMessage | null) => {
       setBusy(true)
@@ -210,16 +218,18 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
           if (answering.thread) params.thread = answering.thread
         }
         const sent = messageSendResult.parse(await bridge.request('messages.say', params))
-        if (sent.outcome === 'sent') setSaid('Sent.')
-        else setSaid(/allowed/.test(sent.why) ? NOT_ALLOWED : `Not sent: ${sent.why}`)
+        if (sent.outcome === 'sent') {
+          setSaid('Sent.')
+          if (answering) setNotSent(({ [answering.id]: _was, ...rest }) => rest)
+        } else refused(answering, /allowed/.test(sent.why) ? NOT_ALLOWED : `Not sent: ${sent.why}`)
       } catch (error) {
-        setSaid(`Not sent: ${refusedWords(error)}`)
+        refused(answering, `Not sent: ${refusedWords(error)}`)
       } finally {
         setBusy(false)
         void read()
       }
     },
-    [bridge, project, store, read],
+    [bridge, project, store, read, refused],
   )
 
   const choose: Choose = useCallback(
@@ -254,7 +264,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
     return (
       <div data-kehikot-page ref={rootRef} data-kehikot-scroll className="text-foreground h-full overflow-auto p-2" data-level="glance">
         {first ? (
-          <QuestionCard thread={first.thread} question={first.question} choose={choose} busy={busy} now={now} />
+          <QuestionCard thread={first.thread} question={first.question} choose={choose} busy={busy} notSent={notSent} now={now} />
         ) : (
           <p className="text-muted-foreground text-sm">No questions waiting. {working(threads).length} working.</p>
         )}
@@ -267,7 +277,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
       {asks.length && !openThread ? (
         <section aria-label="Questions waiting" className="flex flex-col gap-2 p-2">
           {asks.slice(0, 3).map(({ thread, question }) => (
-            <QuestionCard key={question.id} thread={thread} question={question} choose={choose} busy={busy} now={now} onOpen={() => setOpen(thread.key)} />
+            <QuestionCard key={question.id} thread={thread} question={question} choose={choose} busy={busy} notSent={notSent} now={now} onOpen={() => setOpen(thread.key)} />
           ))}
         </section>
       ) : null}
@@ -284,7 +294,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
               <button type="button" className="text-muted-foreground hover:text-foreground px-3 pt-2 text-xs" onClick={() => setOpen(null)}>
                 ← All sessions
               </button>
-              <ThreadView thread={openThread} choose={choose} busy={busy} now={now} />
+              <ThreadView thread={openThread} choose={choose} busy={busy} notSent={notSent} now={now} />
             </>
           ) : view === 'working' ? (
             <Board threads={threads} now={now} />
@@ -306,7 +316,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
       <main className="flex min-h-0 min-w-0 flex-col">
         <div data-kehikot-scroll className="min-h-0 flex-1 overflow-auto">
           {openThread ? (
-            <ThreadView thread={openThread} choose={choose} busy={busy} now={now} />
+            <ThreadView thread={openThread} choose={choose} busy={busy} notSent={notSent} now={now} />
           ) : (
             <p className="text-muted-foreground p-3 text-sm">Pick a session to read its conversation, or write to a place or everyone below.</p>
           )}
