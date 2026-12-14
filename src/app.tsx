@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { messageMineResult, messageSendResult, type AgentMessage } from 'kehikot-module-protocol'
+import { CONTENT_MESSAGES, messageMineResult, messageSendResult, newsStamp, type AgentMessage } from 'kehikot-module-protocol'
 import { ask } from 'kehikot-module-protocol/client'
-import { useHost, useKept, type KeepsFor } from 'kehikot-module-protocol/client/react'
+import { useHost, useKept, useNews, type KeepsFor } from 'kehikot-module-protocol/client/react'
 
 import { ID } from '../manifest.ts'
 import {
@@ -37,9 +37,6 @@ import { Board, Composer, QuestionCard, ThreadList, ThreadView, type Choose } fr
  * footer says how many questions wait and how many agents work.
  */
 
-/** How often the page reads new messages while it is on screen. The host offers a module no push for them. */
-export const READ_EVERY_MS = 4000
-
 /** What the page needs from the host: the protocol's `useHost`, narrowed, so a test can stand in. */
 export interface Bridge {
   request(method: string, params?: Record<string, unknown>): Promise<unknown>
@@ -72,7 +69,12 @@ export const serverIntroStore: IntroStore = {
 
 const refusedWords = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
-export function Orchestrator({ bridge, store = serverIntroStore, view, now: clock = Date.now }: { bridge: Bridge; store?: IntroStore; view: View; now?: () => number }) {
+/**
+ * `news`: the print of the host's news of messages (`newsStamp` over `CONTENT_MESSAGES`, protocol 2.146.0). It moves when
+ * a message was sent or cleared, and the page reads again then, never on a clock. Beside the bridge, not in it, so news
+ * leaves the bridge, and everything keyed on it, as it was.
+ */
+export function Orchestrator({ bridge, news = '', store = serverIntroStore, view, now: clock = Date.now }: { bridge: Bridge; news?: string; store?: IntroStore; view: View; now?: () => number }) {
   const [messages, setMessages] = useState<AgentMessage[]>([])
   const [open, setOpen] = useState<string | null>(null)
   const [targetIndex, setTargetIndex] = useState(0)
@@ -91,7 +93,11 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
 
   /* ---- reading ---- */
 
+  /* The latest bridge, read by `read`: a new bridge (the page shown or hidden) is no reason to read everything again. */
+  const bridgeRef = useRef(bridge)
+  bridgeRef.current = bridge
   const read = useCallback(async () => {
+    const bridge = bridgeRef.current
     try {
       const fresh: AgentMessage[] = []
       let since: number | undefined = last.current || undefined
@@ -116,7 +122,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
     }
     setNow(clock())
     setLoaded(true)
-  }, [bridge, clock])
+  }, [clock])
 
   useEffect(() => {
     last.current = 0
@@ -124,11 +130,8 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
     void read()
   }, [project, read])
 
-  useEffect(() => {
-    if (!bridge.visible) return
-    const timer = setInterval(() => void read(), READ_EVERY_MS)
-    return () => clearInterval(timer)
-  }, [bridge.visible, read])
+  /* Read again when the host says the messages moved: once per burst, and while hidden once when shown again (`useNews`). */
+  useNews(news, bridge.visible, () => void read())
 
   /* ---- the introduction: announced at this kehikko; the host hands each session at most one, ever ---- */
 
@@ -347,6 +350,7 @@ export function App() {
   const [view, press] = useView(host)
   pressed.current = press
   const { request, header, footer, activity, ready, projectId, epic, kehikko, visible } = host
+  const news = newsStamp(host.context, { topics: [CONTENT_MESSAGES] })
   const bridge = useMemo<Bridge>(
     () => ({
       request: (method, params = {}) => request(method, params),
@@ -361,5 +365,5 @@ export function App() {
     }),
     [request, header, footer, activity, ready, projectId, epic, kehikko?.key, visible],
   )
-  return <Orchestrator bridge={bridge} view={view} />
+  return <Orchestrator bridge={bridge} news={news} view={view} />
 }

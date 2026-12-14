@@ -169,4 +169,39 @@ describe('the Orchestrator page', () => {
     await settle()
     expect(screen.getByRole('status').textContent).toContain('Settings › Modules › Agent Questions')
   })
+
+  test('reads again only when the host’s news of messages moves: once per burst, never for the same news, and not while hidden', async () => {
+    const opening = message({ body: 'first' })
+    const host = standIn([opening])
+    const reads = () => host.asked.filter((one) => one.method === 'messages.mine').length
+    const shown = { ...host.bridge, visible: true }
+    const hidden = { ...host.bridge, visible: false }
+    /* One clock for every render, as the page's own `Date.now` is. */
+    const clock = () => NOW
+    const page = (news: string, visible: boolean) => <Orchestrator bridge={visible ? shown : hidden} news={news} store={host.store} view="all" now={clock} />
+    const { rerender } = render(page('messages * 1', true))
+    await settle()
+    const first = reads()
+    expect(first).toBe(1)
+    /* Nothing moved: no read, however long it stays on screen. */
+    rerender(page('messages * 1', true))
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
+    expect(reads()).toBe(first)
+    /* A burst of news is one read, and the new message is drawn. */
+    host.kept.push(message({ body: 'second' }))
+    rerender(page('messages * 2', true))
+    rerender(page('messages * 3', true))
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
+    await settle()
+    expect(reads()).toBe(first + 1)
+    /* Only what is new since the last message read is asked for. */
+    expect(host.asked.filter((one) => one.method === 'messages.mine').at(-1)?.params).toEqual({ since: opening.id })
+    /* Hidden: news waits, and is read once when the page is shown again. */
+    rerender(page('messages * 4', false))
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
+    expect(reads()).toBe(first + 1)
+    rerender(page('messages * 4', true))
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
+    expect(reads()).toBe(first + 2)
+  })
 })

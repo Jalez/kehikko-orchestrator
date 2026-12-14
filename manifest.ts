@@ -111,6 +111,8 @@ export const MANIFEST: Manifest = manifestSchema.parse({
     { id: 'orchestrator', label: 'Messages', scope: 'project', scopeSays: 'the questions, reports and messages of the agent sessions in this project' },
   ],
   extensions: { emits: [], consumes: [] },
+  /* content: the host's news of messages (`CONTENT_MESSAGES`), so the page reads them again on news, never on a clock. */
+  reacts: ['content'],
   partless: 'A conversation with an agent session is the session’s, wherever it works, never a part of an epic.',
   declares: {
     protocol: `>=${PROTOCOL} <${PROTOCOL + 1}`,
