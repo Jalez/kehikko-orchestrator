@@ -25,6 +25,7 @@ export const HELP = {
         'Answer a question by pressing one of its choices, or by typing your own answer.',
         'Pick a session to read its conversation and write to it, or write to every session on a kehikko, in an epic, or everyone.',
         'Turn on Send messages to agent sessions as you in Kehikot’s Settings › Modules › Agent Questions before writing: it is off by default.',
+        'An answer that was not sent says why on its question, and stays waiting. When the setting is off, Open the setting takes you to it.',
         'Each unanswered question is also in Kehikot’s Inbox, and leaves it once answered. Reports never ask for your attention.',
       ],
     },
@@ -83,6 +84,8 @@ export const AGENT_SAYS =
  *   answered. Reports never ask for attention.
  * - **`state:keep`**: the header's "show" switch, kept by the host per container (`state.set`), so it
  *   is back after the app restarts.
+ * - **`settings:open`**: when an answer was not sent because the person's setting is off, the
+ *   question offers to open that setting in the host (`settings.open`), on the person's press.
  *
  * ## What it no longer is
  *
@@ -116,7 +119,7 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   partless: 'A conversation with an agent session is the session’s, wherever it works, never a part of an epic.',
   declares: {
     protocol: `>=${PROTOCOL} <${PROTOCOL + 1}`,
-    uses: ['agents:message', 'messages:as-person', 'activity:report', 'state:keep'],
+    uses: ['agents:message', 'messages:as-person', 'activity:report', 'state:keep', 'settings:open'],
     storage: true,
     prompt: false,
     settings: SETTINGS,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { CONTENT_MESSAGES, messageMineResult, messageSendResult, newsStamp, type AgentMessage } from 'kehikot-module-protocol'
+import { CONTENT_MESSAGES, PERSON_MESSAGES_SETTING, messageMineResult, messageSendResult, newsStamp, type AgentMessage } from 'kehikot-module-protocol'
 import { ask } from 'kehikot-module-protocol/client'
 import { useHost, useKept, useNews, type KeepsFor } from 'kehikot-module-protocol/client/react'
 
@@ -25,7 +25,7 @@ import {
   type View,
 } from './model.ts'
 import { useBox } from './use-box.ts'
-import { Board, Composer, QuestionCard, ThreadList, ThreadView, type Choose } from './view.tsx'
+import { Board, Composer, QuestionCard, RefusalsContext, ThreadList, ThreadView, type Choose, type Refusal, type Refusals } from './view.tsx'
 
 /**
  * The page: the person's one place to talk with their agent sessions.
@@ -53,14 +53,14 @@ export interface Bridge {
 
 /** Where this module remembers whom it introduced itself to (its own server, `/api/introduced`). */
 export interface IntroStore {
-  read(project: string): Promise<{ sessions: Record<string, number>; places: Record<string, number> }>
-  note(project: string, add: { sessions?: string[]; places?: string[] }): Promise<void>
+  read(project: string): Promise<{ sessions: Record<string, number>; places: Record<string, number>; dismissed?: Record<string, number> }>
+  note(project: string, add: { sessions?: string[]; places?: string[]; dismissed?: string[] }): Promise<void>
 }
 
 export const serverIntroStore: IntroStore = {
   async read(project) {
-    const asked = await ask<{ sessions?: Record<string, number>; places?: Record<string, number> }>('/api/introduced', { query: { project } })
-    return asked.ok ? { sessions: asked.body.sessions ?? {}, places: asked.body.places ?? {} } : { sessions: {}, places: {} }
+    const asked = await ask<{ sessions?: Record<string, number>; places?: Record<string, number>; dismissed?: Record<string, number> }>('/api/introduced', { query: { project } })
+    return asked.ok ? { sessions: asked.body.sessions ?? {}, places: asked.body.places ?? {}, dismissed: asked.body.dismissed ?? {} } : { sessions: {}, places: {} }
   },
   async note(project, add) {
     await ask('/api/introduced', { body: { project, ...add } })
@@ -80,9 +80,11 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
   const [targetIndex, setTargetIndex] = useState(0)
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
-  /* Why the person's answer to a question was not sent, by the question's id: said on that question, where they pressed (#834). */
-  const [notSent, setNotSent] = useState<Record<number, string>>({})
   const [trouble, setTrouble] = useState<string | null>(null)
+  /* Why the person's last answer to a question was not sent, by the question's id: said on the question (#834). */
+  const [refused, setRefused] = useState<ReadonlyMap<number, Refusal>>(new Map())
+  /* The questions the person dismissed without answering (#840), kept in this module's machine folder. */
+  const [dismissed, setDismissed] = useState<ReadonlySet<number>>(new Set())
   const [now, setNow] = useState(() => clock())
   /* Whether the first read of the messages has come back, or failed. */
   const [loaded, setLoaded] = useState(false)
@@ -144,6 +146,8 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
       const known = await store.read(project).catch(() => ({ sessions: {}, places: {} }))
       if (gone) return
       for (const key of Object.keys(known.sessions)) introduced.current.add(key)
+      const kept = Object.keys(('dismissed' in known && known.dismissed) || {}).map(Number).filter(Number.isFinite)
+      if (kept.length) setDismissed((was) => new Set([...was, ...kept]))
       if (!shouldAnnounce(known.places, bridge.kehikko, clock())) return
       try {
         const sent = messageSendResult.parse(await bridge.request('messages.post', { to: { place: { kehikko: bridge.kehikko } }, once: true, body: INTRO }))
@@ -168,7 +172,7 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
 
   /* ---- what is decided ---- */
 
-  const threads = useMemo(() => threadsOf(messages, now), [messages, now])
+  const threads = useMemo(() => threadsOf(messages, now, dismissed), [messages, now, dismissed])
   const visibleThreads = useMemo(() => shown(threads, view), [threads, view])
   const openThread = threads.find((one) => one.key === open) ?? null
 
@@ -195,11 +199,29 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
 
   /* ---- sending, as the person ---- */
 
-  /* A refusal is said under the composer and, for an answer, on its question too: a container folded small draws no composer. */
-  const refused = useCallback((answering: AgentMessage | null, words: string) => {
-    setSaid(words)
-    if (answering) setNotSent((was) => ({ ...was, [answering.id]: words }))
+  const note = useCallback((question: number, refusal: Refusal | null) => {
+    setRefused((was) => {
+      const next = new Map(was)
+      if (refusal) next.set(question, refusal)
+      else next.delete(question)
+      return next
+    })
   }, [])
+
+  /* The setting, opened in Kehikot at its line on the person's press (protocol 2.90.0, `settings.open`). */
+  const refusals = useMemo<Refusals>(
+    () => ({
+      of: (question) => refused.get(question) ?? null,
+      openSetting: () => {
+        void bridge.request('settings.open', { key: PERSON_MESSAGES_SETTING.key }).catch(() => setSaid(NOT_ALLOWED))
+      },
+      dismiss: (question) => {
+        setDismissed((was) => new Set([...was, question.id]))
+        if (project) void store.note(project, { dismissed: [String(question.id)] }).catch(() => {})
+      },
+    }),
+    [refused, bridge, project, store],
+  )
 
   const sayAsPerson = useCallback(
     async (target: Target, body: string, answering: AgentMessage | null) => {
@@ -223,16 +245,21 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
         const sent = messageSendResult.parse(await bridge.request('messages.say', params))
         if (sent.outcome === 'sent') {
           setSaid('Sent.')
-          if (answering) setNotSent(({ [answering.id]: _was, ...rest }) => rest)
-        } else refused(answering, /allowed/.test(sent.why) ? NOT_ALLOWED : `Not sent: ${sent.why}`)
+          if (answering) note(answering.id, null)
+        } else {
+          const setting = /allowed/.test(sent.why)
+          setSaid(setting ? NOT_ALLOWED : `Not sent: ${sent.why}`)
+          if (answering) note(answering.id, { why: setting ? NOT_ALLOWED : sent.why, setting })
+        }
       } catch (error) {
-        refused(answering, `Not sent: ${refusedWords(error)}`)
+        setSaid(`Not sent: ${refusedWords(error)}`)
+        if (answering) note(answering.id, { why: refusedWords(error), setting: false })
       } finally {
         setBusy(false)
         void read()
       }
     },
-    [bridge, project, store, read, refused],
+    [bridge, project, store, read, note],
   )
 
   const choose: Choose = useCallback(
@@ -263,15 +290,21 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
   /* ---- drawing, by how much fits ---- */
 
   if (level === 'glance') {
-    const first = asks[0]
     return (
+      <RefusalsContext.Provider value={refusals}>
       <div data-kehikot-page ref={rootRef} data-kehikot-scroll className="text-foreground h-full overflow-auto p-2" data-level="glance">
-        {first ? (
-          <QuestionCard thread={first.thread} question={first.question} choose={choose} busy={busy} notSent={notSent} now={now} />
+        {asks.length ? (
+          <section aria-label="Questions waiting" className="flex flex-col gap-2">
+            {asks.length > 1 ? <p className="text-muted-foreground text-xs">{asks.length} questions waiting</p> : null}
+            {asks.map(({ thread, question }) => (
+              <QuestionCard key={question.id} thread={thread} question={question} choose={choose} busy={busy} now={now} />
+            ))}
+          </section>
         ) : (
           <p className="text-muted-foreground text-sm">No questions waiting. {working(threads).length} working.</p>
         )}
       </div>
+      </RefusalsContext.Provider>
     )
   }
 
@@ -279,8 +312,8 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
     <>
       {asks.length && !openThread ? (
         <section aria-label="Questions waiting" className="flex flex-col gap-2 p-2">
-          {asks.slice(0, 3).map(({ thread, question }) => (
-            <QuestionCard key={question.id} thread={thread} question={question} choose={choose} busy={busy} notSent={notSent} now={now} onOpen={() => setOpen(thread.key)} />
+          {asks.map(({ thread, question }) => (
+            <QuestionCard key={question.id} thread={thread} question={question} choose={choose} busy={busy} now={now} onOpen={() => setOpen(thread.key)} />
           ))}
         </section>
       ) : null}
@@ -290,6 +323,7 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
 
   if (level === 'list') {
     return (
+      <RefusalsContext.Provider value={refusals}>
       <div data-kehikot-page ref={rootRef} className="text-foreground flex h-full min-w-0 flex-col" data-level="list">
         <div data-kehikot-scroll className="min-h-0 flex-1 overflow-auto">
           {openThread ? (
@@ -297,7 +331,7 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
               <button type="button" className="text-muted-foreground hover:text-foreground px-3 pt-2 text-xs" onClick={() => setOpen(null)}>
                 ← All sessions
               </button>
-              <ThreadView thread={openThread} choose={choose} busy={busy} notSent={notSent} now={now} />
+              <ThreadView thread={openThread} choose={choose} busy={busy} now={now} />
             </>
           ) : view === 'working' ? (
             <Board threads={threads} now={now} />
@@ -307,10 +341,12 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
         </div>
         {composer}
       </div>
+      </RefusalsContext.Provider>
     )
   }
 
   return (
+    <RefusalsContext.Provider value={refusals}>
     <div data-kehikot-page ref={rootRef} className="text-foreground grid h-full min-w-0 grid-cols-[minmax(200px,2fr)_3fr]" data-level="full">
       <aside className="border-border flex min-h-0 min-w-0 flex-col overflow-auto border-r">
         {list}
@@ -319,7 +355,7 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
       <main className="flex min-h-0 min-w-0 flex-col">
         <div data-kehikot-scroll className="min-h-0 flex-1 overflow-auto">
           {openThread ? (
-            <ThreadView thread={openThread} choose={choose} busy={busy} notSent={notSent} now={now} />
+            <ThreadView thread={openThread} choose={choose} busy={busy} now={now} />
           ) : (
             <p className="text-muted-foreground p-3 text-sm">Pick a session to read its conversation, or write to a place or everyone below.</p>
           )}
@@ -327,6 +363,7 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
         {composer}
       </main>
     </div>
+    </RefusalsContext.Provider>
   )
 }
 

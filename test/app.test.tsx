@@ -38,7 +38,8 @@ function standIn(start: AgentMessage[], introduced: string[] = [], say?: (params
   const asked: Asked[] = []
   const activity: unknown[][] = []
   const footers: unknown[][] = []
-  const notes: Array<{ sessions?: string[]; places?: string[] }> = []
+  const notes: Array<{ sessions?: string[]; places?: string[]; dismissed?: string[] }> = []
+  const dismissed: string[] = []
   const bridge: Bridge = {
     async request(method, params = {}) {
       asked.push({ method, params })
@@ -68,8 +69,11 @@ function standIn(start: AgentMessage[], introduced: string[] = [], say?: (params
     visible: false,
   }
   const store: IntroStore = {
-    read: async () => ({ sessions: Object.fromEntries(introduced.map((key) => [key, 1])), places: {} }),
-    note: async (_project, add) => void notes.push(add),
+    read: async () => ({ sessions: Object.fromEntries(introduced.map((key) => [key, 1])), places: {}, dismissed: Object.fromEntries(dismissed.map((id) => [id, 1])) }),
+    note: async (_project, add) => {
+      notes.push(add)
+      dismissed.push(...(add.dismissed ?? []))
+    },
   }
   return { bridge, store, asked, activity, footers, notes, kept }
 }
@@ -121,7 +125,7 @@ describe('the Orchestrator page', () => {
     fireEvent.click(within(card()).getByRole('button', { name: 'SQLite' }))
     await settle()
     /* Said where the press was — the card is all a container folded small shows — not only under the composer. */
-    expect(within(card()).getByRole('alert').textContent).toBe(NOT_ALLOWED)
+    expect(within(card()).getByRole('alert').textContent).toBe(`Your answer was not sent. ${NOT_ALLOWED}`)
     expect(within(card()).getByRole('button', { name: 'SQLite' })).toBeTruthy()
     expect(host.activity.at(-1)).toEqual([expect.objectContaining({ id: `question-${q.id}` })])
   })
@@ -136,7 +140,7 @@ describe('the Orchestrator page', () => {
     const card = () => screen.getByRole('article', { name: 'Question from Claude' })
     fireEvent.click(within(card()).getByRole('button', { name: 'Yes' }))
     await settle()
-    expect(within(card()).getByRole('alert').textContent).toBe('Not sent: The host did not answer.')
+    expect(within(card()).getByRole('alert').textContent).toBe('Your answer was not sent. The host did not answer.')
   })
 
   test('the first word to a session that never wrote here is preceded by the introduction, once', async () => {
@@ -197,6 +201,81 @@ describe('the Orchestrator page', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Yes' })[0]!)
     await settle()
     expect(screen.getByRole('status').textContent).toContain('Settings › Modules › Agent Questions')
+  })
+
+  test('an answer that was not sent says why on its question, even when the container shows only it, and offers the setting (#834)', async () => {
+    const q = message({ kind: 'question', choices: ['Yes', 'No'], body: 'Merge?' })
+    const host = standIn([q])
+    let say: { outcome: string; id: number | null; why: string } = { outcome: 'declined', id: null, why: 'The person has not allowed this module to send messages as them.' }
+    const opened: unknown[] = []
+    const plain = host.bridge.request
+    host.bridge.request = (async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === 'messages.say' && say.outcome !== 'sent') return say
+      if (method === 'settings.open') {
+        opened.push(params)
+        return { outcome: 'opened', why: '' }
+      }
+      return plain(method, params)
+    }) as Bridge['request']
+    const { container } = render(<Orchestrator bridge={host.bridge} store={host.store} view="all" now={() => NOW} />)
+    await settle()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Yes' })[0]!)
+    await settle()
+    const card = container.querySelector(`[data-question="${q.id}"]`) as HTMLElement
+    expect(within(card).getByRole('alert').textContent).toContain('Your answer was not sent.')
+    expect(within(card).getByRole('alert').textContent).toContain('Settings › Modules › Agent Questions')
+    /* Still waiting: the Inbox item stays. */
+    expect((host.activity.at(-1) as unknown[]).length).toBe(1)
+    fireEvent.click(within(card).getByRole('button', { name: 'Open the setting' }))
+    await settle()
+    expect(opened).toEqual([{ key: 'sendAsPerson' }])
+    /* Another reason is said as the host said it, with no setting to open. */
+    say = { outcome: 'declined', id: null, why: 'A message as the person goes only on their press in this module, and none came with it. Nothing was sent.' }
+    fireEvent.click(within(card).getByRole('button', { name: 'No' }))
+    await settle()
+    expect(within(card).getByRole('alert').textContent).toContain('none came with it')
+    expect(within(card).queryByRole('button', { name: 'Open the setting' })).toBeNull()
+    /* Sent at last: the question is answered, and nothing says it was not. */
+    say = { outcome: 'sent', id: 0, why: '' }
+    fireEvent.click(within(card).getByRole('button', { name: 'Yes' }))
+    await settle()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(host.activity.at(-1)).toEqual([])
+  })
+  test('every question a session asks is listed, one card and one Inbox item each, however many (#840)', async () => {
+    const asked = Array.from({ length: 7 }, (_, n) => message({ kind: 'question', choices: ['Yes', 'No'], body: `Question ${n + 1}?`, thread: `intent-${n + 1}` }))
+    const host = standIn(asked)
+    render(<Orchestrator bridge={host.bridge} store={host.store} view="all" now={() => NOW} />)
+    await settle()
+    const waiting = screen.getByRole('region', { name: 'Questions waiting' })
+    expect(within(waiting).getAllByRole('article', { name: 'Question from Claude' })).toHaveLength(7)
+    for (let n = 1; n <= 7; n++) expect(within(waiting).getByText(`Question ${n}?`)).toBeTruthy()
+    expect(host.activity.at(-1)).toHaveLength(7)
+    expect(JSON.stringify(host.footers.at(-1))).toContain('7 questions waiting')
+  })
+
+  test('the person dismisses one question: it goes, from the page and the Inbox, and stays gone; the rest stay (#840)', async () => {
+    const asked = Array.from({ length: 3 }, (_, n) => message({ kind: 'question', choices: ['Yes', 'No'], body: `Ask ${n + 1}?` }))
+    const host = standIn(asked)
+    render(<Orchestrator bridge={host.bridge} store={host.store} view="all" now={() => NOW} />)
+    await settle()
+    const second = screen.getByText('Ask 2?').closest('article') as HTMLElement
+    const before = host.asked.length
+    fireEvent.click(within(second).getByRole('button', { name: 'Dismiss' }))
+    await settle()
+    const waiting = screen.getByRole('region', { name: 'Questions waiting' })
+    expect(within(waiting).queryByText('Ask 2?')).toBeNull()
+    expect(within(waiting).getAllByRole('article')).toHaveLength(2)
+    expect((host.activity.at(-1) as Array<{ id: string }>).map((one) => one.id)).toEqual([`question-${asked[0]!.id}`, `question-${asked[2]!.id}`])
+    expect(host.notes).toContainEqual({ dismissed: [String(asked[1]!.id)] })
+    /* Nothing is sent to the session: dismissing is the person's own tidying. */
+    expect(host.asked.slice(before).some((one) => one.method === 'messages.say' || one.method === 'messages.post')).toBe(false)
+    /* Opened again later, the module remembers. */
+    cleanup()
+    render(<Orchestrator bridge={host.bridge} store={host.store} view="all" now={() => NOW} />)
+    await settle()
+    expect(screen.queryByText('Ask 2?')).toBeNull()
+    expect(screen.getByText('Ask 1?')).toBeTruthy()
   })
 
   test('reads again only when the host’s news of messages moves: once per burst, never for the same news, and not while hidden', async () => {

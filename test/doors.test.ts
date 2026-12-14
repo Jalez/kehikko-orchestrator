@@ -25,7 +25,7 @@ const call = (method: string, path: string, query: Record<string, string> = {}, 
 describe('the manifest', () => {
   test('asks for the messages, the person’s messages and the Inbox, and nothing it no longer does', () => {
     expect(MANIFEST.id).toBe(ID)
-    expect(MANIFEST.declares.uses).toEqual(['agents:message', 'messages:as-person', 'activity:report', 'state:keep'])
+    expect(MANIFEST.declares.uses).toEqual(['agents:message', 'messages:as-person', 'activity:report', 'state:keep', 'settings:open'])
     expect(MANIFEST.declares.prompt).toBe(false)
     expect(MANIFEST.declares.settings?.map((one) => one.key)).toEqual([PERSON_MESSAGES_SETTING.key])
     expect(MANIFEST.declares.settings?.[0]).toMatchObject({ personOnly: true, default: false, scope: 'machine' })
@@ -47,14 +47,16 @@ describe('the doors', () => {
     expect(readSettings(dir).sendAsPerson).toBe(true)
   })
   test('/api/introduced: read freely, written only with the ticket', async () => {
-    expect((await call('GET', '/api/introduced', { project: 'p1' }))?.body).toEqual({ ok: true, sessions: {}, places: {} })
+    expect((await call('GET', '/api/introduced', { project: 'p1' }))?.body).toEqual({ ok: true, sessions: {}, places: {}, dismissed: {} })
     const refused = await call('POST', '/api/introduced', {}, { project: 'p1', sessions: ['kehikot.claude\u0000s1'] })
     expect(refused?.status).toBe(403)
-    const written = await call('POST', '/api/introduced', {}, { project: 'p1', sessions: ['kehikot.claude\u0000s1', 'bad key'], places: ['writing', 'Not A Key'] }, TICKET)
+    const written = await call('POST', '/api/introduced', {}, { project: 'p1', sessions: ['kehikot.claude\u0000s1', 'bad key'], places: ['writing', 'Not A Key'], dismissed: ['3193', '0', 'x'] }, TICKET)
     expect(written?.status).toBe(200)
-    const read = (await call('GET', '/api/introduced', { project: 'p1' }))?.body as { sessions: Record<string, number>; places: Record<string, number> }
+    const read = (await call('GET', '/api/introduced', { project: 'p1' }))?.body as { sessions: Record<string, number>; places: Record<string, number>; dismissed: Record<string, number> }
     expect(Object.keys(read.sessions)).toEqual(['kehikot.claude\u0000s1'])
     expect(Object.keys(read.places)).toEqual(['writing'])
+    /* A question the person dismissed (#840): a message id, nothing else. */
+    expect(Object.keys(read.dismissed)).toEqual(['3193'])
     expect((await call('POST', '/api/introduced', {}, { project: '../etc' }, TICKET))?.status).toBe(400)
   })
 })

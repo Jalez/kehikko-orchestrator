@@ -12,7 +12,7 @@ import { SETTINGS } from './settings.ts'
  *   ~/Library/Application Support/Kehikot/orchestrator/     (macOS; $XDG_DATA_HOME/kehikot/orchestrator elsewhere)
  *     settings.json     the person's setting: send messages to agent sessions as them
  *     introduced.json   which agent sessions this module has introduced itself to, and where it
- *                       last announced itself, per project id
+ *                       last announced itself, and which questions the person dismissed, per project id
  *
  * Why the machine and not `<project>/.kehikot/orchestrator/`: everything here is about THIS
  * computer. An agent session (its id, its terminal) means nothing on a teammate's machine, and the
@@ -63,12 +63,16 @@ export function writeSetting(dir: string, key: string, value: unknown): string |
 export const INTRODUCED_MOST = 2000
 /** How many places one project remembers having announced itself at. */
 export const ANNOUNCED_MOST = 200
+/** How many dismissed questions one project remembers; the oldest go first. */
+export const DISMISSED_MOST = 2000
 
 export interface Introduced {
   /** `module\u0000session` → when this module introduced itself to that session (ms). */
   sessions: Record<string, number>
   /** A kehikko's key → when this module last announced itself there (ms). */
   places: Record<string, number>
+  /** A question's message id → when the person dismissed it here without answering (ms) (#840). */
+  dismissed: Record<string, number>
 }
 
 const PROJECT_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -79,19 +83,19 @@ function projectOf(all: Record<string, unknown>, project: string): Introduced {
     typeof value === 'object' && value !== null
       ? Object.fromEntries(Object.entries(value as Record<string, unknown>).filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1])))
       : {}
-  return { sessions: numbers(one?.sessions), places: numbers(one?.places) }
+  return { sessions: numbers(one?.sessions), places: numbers(one?.places), dismissed: numbers(one?.dismissed) }
 }
 
 const newest = (record: Record<string, number>, most: number): Record<string, number> =>
   Object.fromEntries(Object.entries(record).sort((a, b) => b[1] - a[1]).slice(0, most))
 
 export function readIntroduced(dir: string, project: string): Introduced {
-  if (!PROJECT_ID.test(project)) return { sessions: {}, places: {} }
+  if (!PROJECT_ID.test(project)) return { sessions: {}, places: {}, dismissed: {} }
   return projectOf(readJson(join(dir, 'introduced.json')), project)
 }
 
-/** Remember sessions introduced and places announced at, in one project. Merged, never forgotten but by the caps. */
-export function noteIntroduced(dir: string, project: string, add: { sessions?: string[]; places?: string[] }, now: number = Date.now()): Introduced | null {
+/** Remember sessions introduced, places announced at and questions dismissed, in one project. Merged, never forgotten but by the caps. */
+export function noteIntroduced(dir: string, project: string, add: { sessions?: string[]; places?: string[]; dismissed?: string[] }, now: number = Date.now()): Introduced | null {
   if (!PROJECT_ID.test(project)) return null
   const all = readJson(join(dir, 'introduced.json'))
   const was = projectOf(all, project)
@@ -101,7 +105,9 @@ export function noteIntroduced(dir: string, project: string, add: { sessions?: s
   for (const one of add.sessions ?? []) if (key.test(one) && sessions[one] === undefined) sessions[one] = now
   const places = { ...was.places }
   for (const one of add.places ?? []) if (place.test(one)) places[one] = now
-  const next: Introduced = { sessions: newest(sessions, INTRODUCED_MOST), places: newest(places, ANNOUNCED_MOST) }
+  const dismissed = { ...was.dismissed }
+  for (const one of add.dismissed ?? []) if (/^[1-9][0-9]{0,15}$/.test(one) && dismissed[one] === undefined) dismissed[one] = now
+  const next: Introduced = { sessions: newest(sessions, INTRODUCED_MOST), places: newest(places, ANNOUNCED_MOST), dismissed: newest(dismissed, DISMISSED_MOST) }
   writeJson(dir, 'introduced.json', { ...all, [project]: next })
   return next
 }

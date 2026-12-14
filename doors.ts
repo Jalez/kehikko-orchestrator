@@ -60,7 +60,7 @@ export async function answer(
     const refused = refuseTicket(ticket, TICKET, NO_TICKET)
     if (refused) return refused
     const project = typeof body?.project === 'string' ? body.project : ''
-    const noted = noteIntroduced(dir, project, { sessions: strings(body?.sessions, 50), places: strings(body?.places, 10) })
+    const noted = noteIntroduced(dir, project, { sessions: strings(body?.sessions, 50), places: strings(body?.places, 10), dismissed: strings(body?.dismissed, 50) })
     if (!noted) return refuse(400, 'Which project: its id, as the host names it.')
     return ok({ ok: true, ...noted })
   }
