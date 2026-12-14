@@ -4,7 +4,7 @@ import { agentMessageSchema, type AgentMessage } from 'kehikot-module-protocol'
 
 import { ID } from '../manifest.ts'
 import { Orchestrator, type Bridge, type IntroStore } from '../src/app.tsx'
-import { INTRO } from '../src/model.ts'
+import { INTRO, NOT_ALLOWED } from '../src/model.ts'
 
 /**
  * The page against a stand-in host: the threads drawn from `messages.mine`, a choice pressed and
@@ -33,7 +33,7 @@ interface Asked {
   params: Record<string, unknown>
 }
 
-function standIn(start: AgentMessage[], introduced: string[] = []) {
+function standIn(start: AgentMessage[], introduced: string[] = [], say?: (params: Record<string, unknown>) => unknown) {
   const kept = [...start]
   const asked: Asked[] = []
   const activity: unknown[][] = []
@@ -52,6 +52,7 @@ function standIn(start: AgentMessage[], introduced: string[] = []) {
         return { outcome: 'sent', id: one.id, why: '' }
       }
       if (method === 'messages.say') {
+        if (say) return say(params)
         const one = message({ from: { module: ID, name: 'Agent Questions', session: null, place: { epic: null, parts: [], kehikko: null }, person: true }, ...params })
         kept.push(one)
         return { outcome: 'sent', id: one.id, why: '' }
@@ -108,6 +109,34 @@ describe('the Orchestrator page', () => {
     expect(sends).toEqual([{ method: 'messages.say', params: { to: { session: { module: 'kehikot.claude', session: 'sess-1' } }, body: 'SQLite', replyTo: q.id, thread: 'db' } }])
     expect(host.activity.at(-1)).toEqual([])
     expect(screen.queryByRole('region', { name: 'Questions waiting' })).toBeNull()
+  })
+
+  test('an answer the host declines says why on the question that was pressed, and the question stays waiting (#834)', async () => {
+    /* The host sends nothing as the person until they allowed it: `messages.say` comes back declined, nothing kept. */
+    const q = message({ kind: 'question', choices: ['Postgres', 'SQLite'], body: 'Which database?' })
+    const host = standIn([q], [], () => ({ outcome: 'declined', why: 'The person has not allowed this module to send messages as them: they turn it on in its settings, in this host. Nothing was sent.' }))
+    render(<Orchestrator bridge={host.bridge} store={host.store} view="all" now={() => NOW} />)
+    await settle()
+    const card = () => screen.getByRole('article', { name: 'Question from Claude' })
+    fireEvent.click(within(card()).getByRole('button', { name: 'SQLite' }))
+    await settle()
+    /* Said where the press was — the card is all a container folded small shows — not only under the composer. */
+    expect(within(card()).getByRole('alert').textContent).toBe(NOT_ALLOWED)
+    expect(within(card()).getByRole('button', { name: 'SQLite' })).toBeTruthy()
+    expect(host.activity.at(-1)).toEqual([expect.objectContaining({ id: `question-${q.id}` })])
+  })
+
+  test('an answer that could not be sent at all says so on its question', async () => {
+    const q = message({ kind: 'question', choices: ['Yes', 'No'], body: 'Ship it?' })
+    const host = standIn([q], [], () => {
+      throw new Error('The host did not answer.')
+    })
+    render(<Orchestrator bridge={host.bridge} store={host.store} view="all" now={() => NOW} />)
+    await settle()
+    const card = () => screen.getByRole('article', { name: 'Question from Claude' })
+    fireEvent.click(within(card()).getByRole('button', { name: 'Yes' }))
+    await settle()
+    expect(within(card()).getByRole('alert').textContent).toBe('Not sent: The host did not answer.')
   })
 
   test('the first word to a session that never wrote here is preceded by the introduction, once', async () => {
