@@ -121,7 +121,7 @@ describe('the Orchestrator page', () => {
     fireEvent.click(within(card()).getByRole('button', { name: 'SQLite' }))
     await settle()
     /* Said where the press was — the card is all a container folded small shows — not only under the composer. */
-    expect(within(card()).getByRole('alert').textContent).toBe(NOT_ALLOWED)
+    expect(within(card()).getByRole('alert').textContent).toBe(`Your answer was not sent. ${NOT_ALLOWED}`)
     expect(within(card()).getByRole('button', { name: 'SQLite' })).toBeTruthy()
     expect(host.activity.at(-1)).toEqual([expect.objectContaining({ id: `question-${q.id}` })])
   })
@@ -136,7 +136,7 @@ describe('the Orchestrator page', () => {
     const card = () => screen.getByRole('article', { name: 'Question from Claude' })
     fireEvent.click(within(card()).getByRole('button', { name: 'Yes' }))
     await settle()
-    expect(within(card()).getByRole('alert').textContent).toBe('Not sent: The host did not answer.')
+    expect(within(card()).getByRole('alert').textContent).toBe('Your answer was not sent. The host did not answer.')
   })
 
   test('the first word to a session that never wrote here is preceded by the introduction, once', async () => {
