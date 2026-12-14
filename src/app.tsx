@@ -37,6 +37,13 @@ import { Board, Composer, QuestionCard, RefusalsContext, ThreadList, ThreadView,
  * footer says how many questions wait and how many agents work.
  */
 
+/**
+ * How often the page reads again on its own while it is on screen, beside the host's news: a safety net for a push
+ * that was lost (a dropped stream, a host that missed announcing a message). News is the way the page learns; this
+ * only catches what news lost, at a cost of one `messages.mine` every three minutes while visible.
+ */
+export const SAFETY_EVERY_MS = 3 * 60_000
+
 /** What the page needs from the host: the protocol's `useHost`, narrowed, so a test can stand in. */
 export interface Bridge {
   request(method: string, params?: Record<string, unknown>): Promise<unknown>
@@ -74,7 +81,7 @@ const refusedWords = (error: unknown): string => (error instanceof Error ? error
  * a message was sent or cleared, and the page reads again then, never on a clock. Beside the bridge, not in it, so news
  * leaves the bridge, and everything keyed on it, as it was.
  */
-export function Orchestrator({ bridge, news = '', store = serverIntroStore, view, now: clock = Date.now }: { bridge: Bridge; news?: string; store?: IntroStore; view: View; now?: () => number }) {
+export function Orchestrator({ bridge, news = '', store = serverIntroStore, view, now: clock = Date.now, safetyMs = SAFETY_EVERY_MS }: { bridge: Bridge; news?: string; store?: IntroStore; view: View; now?: () => number; safetyMs?: number }) {
   const [messages, setMessages] = useState<AgentMessage[]>([])
   const [open, setOpen] = useState<string | null>(null)
   const [targetIndex, setTargetIndex] = useState(0)
@@ -136,6 +143,13 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
 
   /* Read again when the host says the messages moved: once per burst, and while hidden once when shown again (`useNews`). */
   useNews(news, bridge.visible, () => void read())
+
+  /* And on its own every `safetyMs` while on screen, so a lost push is caught within minutes (`SAFETY_EVERY_MS`). */
+  useEffect(() => {
+    if (!bridge.visible) return
+    const timer = setInterval(() => void read(), safetyMs) // kehikot-polling: allow safety net for a missed messages push
+    return () => clearInterval(timer)
+  }, [bridge.visible, read, safetyMs])
 
   /* ---- the introduction: announced at this kehikko; the host hands each session at most one, ever ---- */
 

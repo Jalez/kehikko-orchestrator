@@ -312,4 +312,30 @@ describe('the Orchestrator page', () => {
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)))
     expect(reads()).toBe(first + 2)
   })
+
+  test('a message whose news was lost is still read: the safety net, while on screen, and never while hidden', async () => {
+    const opening = message({ body: 'first' })
+    const host = standIn([opening])
+    const reads = () => host.asked.filter((one) => one.method === 'messages.mine').length
+    const clock = () => NOW
+    const page = (visible: boolean) => (
+      <Orchestrator bridge={{ ...host.bridge, visible }} news="messages * 1" store={host.store} view="all" now={clock} safetyMs={60} />
+    )
+    /* Hidden: no clock runs at all. */
+    const { rerender } = render(page(false))
+    await settle()
+    const opened = reads()
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 200)))
+    expect(reads()).toBe(opened)
+    /* On screen, a message lands and its push is lost: the news stamp stays where it was. */
+    rerender(page(true))
+    const lost = message({ body: 'pushed but never announced' })
+    host.kept.push(lost)
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 200)))
+    await settle()
+    expect(reads()).toBeGreaterThan(opened)
+    /* It was read: the page now asks only for what came after it (or after something newer still). */
+    const since = host.asked.filter((one) => one.method === 'messages.mine').at(-1)?.params.since
+    expect(typeof since === 'number' && since >= lost.id).toBe(true)
+  })
 })
