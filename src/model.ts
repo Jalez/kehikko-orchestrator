@@ -184,8 +184,23 @@ export function ago(ms: number, now: number): string {
  * ---------------------------------------------------------------- */
 
 /**
+ * Where a question's Inbox item belongs: the asking session's place, as the host stamped it on the
+ * question (`from.place`). Its space at any depth when the host says one, else its epic and parts,
+ * else Root (`space: []`), the project itself, with the kehikko it was on. Never absent: an item that
+ * needs the person and says no place is one the host cannot take them to (#834).
+ */
+export function itemPlace(from: AgentMessage['from']['place']): NonNullable<ActivityItem['place']> {
+  const kehikko = from.kehikko ? { kehikko: from.kehikko } : {}
+  const space = from.space ?? null
+  if (space && space.length) return { epic: space[0]!, space, ...kehikko }
+  if (from.epic) return { epic: from.epic, ...(from.parts.length ? { parts: from.parts } : {}), ...kehikko }
+  return { space: [], ...kehikko }
+}
+
+/**
  * What `activity.set` says: one `attention` item per unanswered question, withdrawn (left out) once
- * answered. Reports never ask for attention, so they are not here. The whole list every time.
+ * answered. Reports never ask for attention, so they are not here. The whole list every time. Each is
+ * placed where the session that asked is (`itemPlace`).
  */
 export function activityItems(threads: readonly Thread[]): ActivityItem[] {
   return waiting(threads)
@@ -193,6 +208,7 @@ export function activityItems(threads: readonly Thread[]): ActivityItem[] {
     .map(({ thread, question }) => ({
       id: `question-${question.id}`.slice(0, LIMITS.ACTIVITY_ID),
       state: 'attention' as const,
+      place: itemPlace(question.from.place),
       label: cut(`${thread.name} asks: ${question.body}`, LIMITS.ACTIVITY_LABEL),
       detail: cut(question.choices.length ? `Choices: ${question.choices.join(' · ')}` : question.body, LIMITS.ACTIVITY_DETAIL),
       since: Date.parse(question.at) || undefined,

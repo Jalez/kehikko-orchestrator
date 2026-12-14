@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { messageMineResult, messageSendResult, type AgentMessage } from 'kehikot-module-protocol'
+import { PERSON_MESSAGES_SETTING, messageMineResult, messageSendResult, type AgentMessage } from 'kehikot-module-protocol'
 import { ask } from 'kehikot-module-protocol/client'
 import { useHost, useKept, type KeepsFor } from 'kehikot-module-protocol/client/react'
 
@@ -25,7 +25,7 @@ import {
   type View,
 } from './model.ts'
 import { useBox } from './use-box.ts'
-import { Board, Composer, QuestionCard, ThreadList, ThreadView, type Choose } from './view.tsx'
+import { Board, Composer, QuestionCard, RefusalsContext, ThreadList, ThreadView, type Choose, type Refusal, type Refusals } from './view.tsx'
 
 /**
  * The page: the person's one place to talk with their agent sessions.
@@ -79,6 +79,8 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
+  /* Why the person's last answer to a question was not sent, by the question's id: said on the question (#834). */
+  const [refused, setRefused] = useState<ReadonlyMap<number, Refusal>>(new Map())
   const [now, setNow] = useState(() => clock())
   /* Whether the first read of the messages has come back, or failed. */
   const [loaded, setLoaded] = useState(false)
@@ -190,6 +192,26 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
 
   /* ---- sending, as the person ---- */
 
+  const note = useCallback((question: number, refusal: Refusal | null) => {
+    setRefused((was) => {
+      const next = new Map(was)
+      if (refusal) next.set(question, refusal)
+      else next.delete(question)
+      return next
+    })
+  }, [])
+
+  /* The setting, opened in Kehikot at its line on the person's press (protocol 2.90.0, `settings.open`). */
+  const refusals = useMemo<Refusals>(
+    () => ({
+      of: (question) => refused.get(question) ?? null,
+      openSetting: () => {
+        void bridge.request('settings.open', { key: PERSON_MESSAGES_SETTING.key }).catch(() => setSaid(NOT_ALLOWED))
+      },
+    }),
+    [refused, bridge],
+  )
+
   const sayAsPerson = useCallback(
     async (target: Target, body: string, answering: AgentMessage | null) => {
       setBusy(true)
@@ -210,16 +232,23 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
           if (answering.thread) params.thread = answering.thread
         }
         const sent = messageSendResult.parse(await bridge.request('messages.say', params))
-        if (sent.outcome === 'sent') setSaid('Sent.')
-        else setSaid(/allowed/.test(sent.why) ? NOT_ALLOWED : `Not sent: ${sent.why}`)
+        if (sent.outcome === 'sent') {
+          setSaid('Sent.')
+          if (answering) note(answering.id, null)
+        } else {
+          const setting = /allowed/.test(sent.why)
+          setSaid(setting ? NOT_ALLOWED : `Not sent: ${sent.why}`)
+          if (answering) note(answering.id, { why: setting ? NOT_ALLOWED : sent.why, setting })
+        }
       } catch (error) {
         setSaid(`Not sent: ${refusedWords(error)}`)
+        if (answering) note(answering.id, { why: refusedWords(error), setting: false })
       } finally {
         setBusy(false)
         void read()
       }
     },
-    [bridge, project, store, read],
+    [bridge, project, store, read, note],
   )
 
   const choose: Choose = useCallback(
@@ -252,6 +281,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
   if (level === 'glance') {
     const first = asks[0]
     return (
+      <RefusalsContext.Provider value={refusals}>
       <div data-kehikot-page ref={rootRef} data-kehikot-scroll className="text-foreground h-full overflow-auto p-2" data-level="glance">
         {first ? (
           <QuestionCard thread={first.thread} question={first.question} choose={choose} busy={busy} now={now} />
@@ -259,6 +289,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
           <p className="text-muted-foreground text-sm">No questions waiting. {working(threads).length} working.</p>
         )}
       </div>
+      </RefusalsContext.Provider>
     )
   }
 
@@ -277,6 +308,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
 
   if (level === 'list') {
     return (
+      <RefusalsContext.Provider value={refusals}>
       <div data-kehikot-page ref={rootRef} className="text-foreground flex h-full min-w-0 flex-col" data-level="list">
         <div data-kehikot-scroll className="min-h-0 flex-1 overflow-auto">
           {openThread ? (
@@ -294,10 +326,12 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
         </div>
         {composer}
       </div>
+      </RefusalsContext.Provider>
     )
   }
 
   return (
+    <RefusalsContext.Provider value={refusals}>
     <div data-kehikot-page ref={rootRef} className="text-foreground grid h-full min-w-0 grid-cols-[minmax(200px,2fr)_3fr]" data-level="full">
       <aside className="border-border flex min-h-0 min-w-0 flex-col overflow-auto border-r">
         {list}
@@ -314,6 +348,7 @@ export function Orchestrator({ bridge, store = serverIntroStore, view, now: cloc
         {composer}
       </main>
     </div>
+    </RefusalsContext.Provider>
   )
 }
 

@@ -8,6 +8,7 @@ import {
   INTRO,
   WORKING_FOR_MS,
   activityItems,
+  itemPlace,
   footerItems,
   headerItems,
   keyOf,
@@ -130,6 +131,23 @@ describe('the needs-you lifecycle', () => {
     for (const item of before) expect(activityItemSchema.safeParse(item).success).toBe(true)
     const after = activityItems(threadsOf([q, report, fromPerson({ replyTo: q.id, body: 'A' })], NOW))
     expect(after).toEqual([])
+  })
+  test('each item is placed where the session that asked is: its space, its epic, or Root (#834)', () => {
+    const at = (place: Record<string, unknown>) => activityItems(threadsOf([message({ kind: 'question', body: '?', from: { module: 'kehikot.claude', name: 'Claude', session: 's1', place } })], NOW))[0]!
+    const cases: Array<[Record<string, unknown>, unknown]> = [
+      [{ epic: 'methods', parts: [], kehikko: 'writing', space: ['methods', 'sampling'] }, { epic: 'methods', space: ['methods', 'sampling'], kehikko: 'writing' }],
+      [{ epic: 'methods', parts: ['sampling'], kehikko: 'writing' }, { epic: 'methods', parts: ['sampling'], kehikko: 'writing' }],
+      [{ epic: null, parts: [], kehikko: 'writing', space: [] }, { space: [], kehikko: 'writing' }],
+      [{ epic: null, parts: [], kehikko: null }, { space: [] }],
+    ]
+    for (const [place, expected] of cases) {
+      const item = at(place)
+      expect(item.place).toEqual(expected as never)
+      expect(activityItemSchema.safeParse(item).success).toBe(true)
+      /* What the host logs as "missing their place" (an attention item with no epic that is not Root) never holds. */
+      expect(item.place?.epic !== undefined || item.place?.space?.length === 0).toBe(true)
+    }
+    expect(itemPlace({ epic: null, parts: [], kehikko: null, space: null })).toEqual({ space: [] })
   })
   test('a long question is clipped to the label', () => {
     const [item] = activityItems(threadsOf([message({ kind: 'question', body: 'x'.repeat(500) })], NOW))

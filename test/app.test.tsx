@@ -169,4 +169,44 @@ describe('the Orchestrator page', () => {
     await settle()
     expect(screen.getByRole('status').textContent).toContain('Settings › Modules › Agent Questions')
   })
+
+  test('an answer that was not sent says why on its question, even when the container shows only it, and offers the setting (#834)', async () => {
+    const q = message({ kind: 'question', choices: ['Yes', 'No'], body: 'Merge?' })
+    const host = standIn([q])
+    let say: { outcome: string; id: number | null; why: string } = { outcome: 'declined', id: null, why: 'The person has not allowed this module to send messages as them.' }
+    const opened: unknown[] = []
+    const plain = host.bridge.request
+    host.bridge.request = (async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === 'messages.say' && say.outcome !== 'sent') return say
+      if (method === 'settings.open') {
+        opened.push(params)
+        return { outcome: 'opened', why: '' }
+      }
+      return plain(method, params)
+    }) as Bridge['request']
+    const { container } = render(<Orchestrator bridge={host.bridge} store={host.store} view="all" now={() => NOW} />)
+    await settle()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Yes' })[0]!)
+    await settle()
+    const card = container.querySelector(`[data-question="${q.id}"]`) as HTMLElement
+    expect(within(card).getByRole('alert').textContent).toContain('Your answer was not sent.')
+    expect(within(card).getByRole('alert').textContent).toContain('Settings › Modules › Agent Questions')
+    /* Still waiting: the Inbox item stays. */
+    expect((host.activity.at(-1) as unknown[]).length).toBe(1)
+    fireEvent.click(within(card).getByRole('button', { name: 'Open the setting' }))
+    await settle()
+    expect(opened).toEqual([{ key: 'sendAsPerson' }])
+    /* Another reason is said as the host said it, with no setting to open. */
+    say = { outcome: 'declined', id: null, why: 'A message as the person goes only on their press in this module, and none came with it. Nothing was sent.' }
+    fireEvent.click(within(card).getByRole('button', { name: 'No' }))
+    await settle()
+    expect(within(card).getByRole('alert').textContent).toContain('none came with it')
+    expect(within(card).queryByRole('button', { name: 'Open the setting' })).toBeNull()
+    /* Sent at last: the question is answered, and nothing says it was not. */
+    say = { outcome: 'sent', id: 0, why: '' }
+    fireEvent.click(within(card).getByRole('button', { name: 'Yes' }))
+    await settle()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(host.activity.at(-1)).toEqual([])
+  })
 })

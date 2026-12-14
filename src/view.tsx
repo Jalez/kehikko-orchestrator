@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react'
+import { createContext, useContext, useState, type KeyboardEvent } from 'react'
 import type { AgentMessage } from 'kehikot-module-protocol'
 
 import { Badge } from '@/components/ui/badge'
@@ -34,17 +34,54 @@ export function StateBadge({ thread }: { thread: Thread }) {
   )
 }
 
-/** A question's choices, as buttons; nothing for one already answered. */
-export function Choices({ question, thread, choose, busy }: { question: AgentMessage; thread: Thread; choose: Choose; busy: boolean }) {
-  if (!question.choices.length) return null
+/**
+ * Why the person's last answer to a question was not sent, by the question's id (#834): said on the
+ * question itself, where they pressed, and not only under the composer, which a small container does
+ * not show. `setting` when it is the setting that is off: then the question offers to open it.
+ */
+export interface Refusal {
+  why: string
+  setting: boolean
+}
+export interface Refusals {
+  of(question: number): Refusal | null
+  openSetting(): void
+}
+export const RefusalsContext = createContext<Refusals>({ of: () => null, openSetting: () => {} })
+
+/** What became of the person's last answer to this question, when it was not sent. */
+export function NotSent({ question }: { question: AgentMessage }) {
+  const refusals = useContext(RefusalsContext)
+  const refused = refusals.of(question.id)
+  if (!refused) return null
   return (
-    <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label={`Answers to ${thread.name}’s question`}>
-      {question.choices.map((choice) => (
-        <Button key={choice} size="xs" variant="outline" disabled={busy} onClick={() => choose(question, thread, choice)} data-choice={choice}>
-          {choice}
+    <div className="mt-1.5 flex flex-col items-start gap-1 text-xs" data-not-sent={question.id}>
+      <p role="alert" className="text-destructive break-words">
+        Your answer was not sent. {refused.why}
+      </p>
+      {refused.setting ? (
+        <Button size="xs" variant="outline" onClick={() => refusals.openSetting()}>
+          Open the setting
         </Button>
-      ))}
+      ) : null}
     </div>
+  )
+}
+
+/** A question's choices, as buttons; nothing for one already answered. Why the last answer was not sent, under them. */
+export function Choices({ question, thread, choose, busy }: { question: AgentMessage; thread: Thread; choose: Choose; busy: boolean }) {
+  if (!question.choices.length) return <NotSent question={question} />
+  return (
+    <>
+      <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label={`Answers to ${thread.name}’s question`}>
+        {question.choices.map((choice) => (
+          <Button key={choice} size="xs" variant="outline" disabled={busy} onClick={() => choose(question, thread, choice)} data-choice={choice}>
+            {choice}
+          </Button>
+        ))}
+      </div>
+      <NotSent question={question} />
+    </>
   )
 }
 
