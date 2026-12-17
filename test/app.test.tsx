@@ -148,7 +148,7 @@ describe('the Orchestrator page', () => {
     const host = standIn([said])
     render(<Orchestrator bridge={host.bridge} store={host.store} view="all" now={() => NOW} />)
     await settle()
-    fireEvent.click(screen.getByRole('button', { name: /kehikot\.vibe/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^kehikot\.vibe/ }))
     await settle()
     const write = (text: string) => {
       fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: text } })
@@ -276,6 +276,31 @@ describe('the Orchestrator page', () => {
     await settle()
     expect(screen.queryByText('Ask 2?')).toBeNull()
     expect(screen.getByText('Ask 1?')).toBeTruthy()
+  })
+
+  test('the person dismisses what a session reported: it leaves both lists, stays gone, and the session is not told (#1029)', async () => {
+    const codex = { module: 'kehikot.codex', name: 'Codex', session: 'c-1', place: { epic: 'results', parts: [], kehikko: 'writing' } }
+    const reports = [message({ kind: 'report', body: 'Sorting the tests' }), message({ from: codex, kind: 'report', body: 'Writing the parser' })]
+    const host = standIn(reports)
+    render(<Orchestrator bridge={host.bridge} store={host.store} view="all" now={() => NOW} />)
+    await settle()
+    const before = host.asked.length
+    fireEvent.click(within(screen.getByRole('region', { name: 'Working on' })).getByRole('button', { name: 'Dismiss Codex c-1' }))
+    await settle()
+    expect(screen.queryByText(/Writing the parser/)).toBeNull()
+    expect(screen.getByRole('region', { name: 'Working on' }).textContent).toContain('Sorting the tests')
+    expect(screen.getByRole('list', { name: 'Agent sessions' }).textContent).not.toContain('Codex')
+    expect(JSON.stringify(host.footers.at(-1))).toContain('1 agent working')
+    expect(host.notes).toContainEqual({ dismissed: [String(reports[1]!.id)] })
+    expect(host.asked.slice(before).some((one) => one.method === 'messages.say' || one.method === 'messages.post')).toBe(false)
+    /* From the list of sessions too; then both are empty, and the page opened again remembers. */
+    fireEvent.click(within(screen.getByRole('list', { name: 'Agent sessions' })).getByRole('button', { name: /^Dismiss Claude/ }))
+    await settle()
+    cleanup()
+    render(<Orchestrator bridge={host.bridge} store={host.store} view="all" now={() => NOW} />)
+    await settle()
+    expect(screen.queryByText(/Sorting the tests/)).toBeNull()
+    expect(screen.getByText(/Nothing new from your agent sessions/)).toBeTruthy()
   })
 
   test('reads again only when the host’s news of messages moves: once per burst, never for the same news, and not while hidden', async () => {

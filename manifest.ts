@@ -23,6 +23,7 @@ export const HELP = {
       title: 'How to use it',
       points: [
         'Answer a question by pressing one of its choices, or by typing your own answer.',
+        'Dismiss a question, or a session you are done with. A session comes back when it writes again, and one that says nothing for a day leaves by itself.',
         'Pick a session to read its conversation and write to it, or write to every session on a kehikko, in an epic, or everyone.',
         'Turn on Send messages to agent sessions as you in Kehikot’s Settings › Modules › Agent Questions before writing: it is off by default.',
         'An answer that was not sent says why on its question, and stays waiting. When the setting is off, Open the setting takes you to it.',

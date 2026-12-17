@@ -26,6 +26,8 @@ introduction goes first.
 **Shows the conversations.** One thread per agent session (who, where, whether it waits for you, works
 or is quiet), questions waiting first, a question's choices as buttons. A board of what each session
 last reported working on.
+Dismiss takes a question, or a session with none waiting, off the lists: the session comes back when
+something new is said in it. One with nothing said for a day leaves by itself (`REPORT_KEPT_MS`).
 
 **Sends as the person.** A choice pressed, or words typed to one session, a place (this kehikko, this
 epic) or every session, go as the person's own message (`messages.say`): the host marks it as theirs
