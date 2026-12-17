@@ -114,7 +114,8 @@ const answers = (question: AgentMessage, all: readonly AgentMessage[]): AgentMes
  * wrote to it or was written to, and one for everyone. Introductions are not drawn as messages. Ordered:
  * a thread with a question waiting first (the longest waiting first), then the most recent.
  */
-export function threadsOf(messages: readonly AgentMessage[], now: number, dismissed: ReadonlySet<number> = new Set()): Thread[] {
+/** `ended`: when each session's work ended, by its key (`messages.mine`, protocol 2.193.0): what it reported until then is over. */
+export function threadsOf(messages: readonly AgentMessage[], now: number, dismissed: ReadonlySet<number> = new Set(), ended: ReadonlyMap<string, number> = new Map()): Thread[] {
   const byKey = new Map<string, Thread>()
   for (const message of messages) {
     if (message.once && message.from.module === ID) continue
@@ -137,7 +138,7 @@ export function threadsOf(messages: readonly AgentMessage[], now: number, dismis
   }
   for (const thread of byKey.values()) {
     const open = thread.questions.filter(isOpen)
-    if (thread.report && (dismissed.has(thread.report.id) || now - at(thread.report) >= REPORT_KEPT_MS)) thread.report = null
+    if (thread.report && (dismissed.has(thread.report.id) || now - at(thread.report) >= REPORT_KEPT_MS || at(thread.report) <= (ended.get(thread.key) ?? 0))) thread.report = null
     thread.away = !open.length && (dismissed.has(thread.messages.at(-1)!.id) || now - thread.last >= REPORT_KEPT_MS)
     thread.waitingSince = open.length ? at(open[0]!.message) : null
     thread.state = open.length ? 'asks' : thread.report && now - at(thread.report) < WORKING_FOR_MS ? 'working' : 'quiet'

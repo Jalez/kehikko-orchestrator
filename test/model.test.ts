@@ -124,6 +124,15 @@ describe('threads', () => {
     const [asks] = threadsOf([report, question], later, new Set([report.id]))
     expect([asks!.away, asks!.state]).toEqual([false, 'asks'])
   })
+  test('what a session reported ends when its work does, and a later report is shown (#1029)', () => {
+    const report = message({ kind: 'report', body: 'Parser' })
+    const ended = new Map([[keyOf({ module: 'kehikot.claude', session: 's1' }), NOW - 30_000]])
+    const [over] = threadsOf([report], NOW, new Set(), ended)
+    expect([over!.report, over!.state, over!.away]).toEqual([null, 'quiet', false])
+    const again = message({ kind: 'report', body: 'Lexer', at: new Date(NOW - 10_000).toISOString() })
+    expect(threadsOf([report, again], NOW, new Set(), ended)[0]!.report?.body).toBe('Lexer')
+    expect(threadsOf([report, message({ kind: 'question', body: 'Which?' })], NOW, new Set(), ended)[0]!.state).toBe('asks')
+  })
   test('the open question typed words answer is the newest unanswered one', () => {
     const q1 = message({ kind: 'question', body: 'one?' })
     const q2 = message({ kind: 'question', body: 'two?' })
