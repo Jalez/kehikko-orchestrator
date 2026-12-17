@@ -40,12 +40,13 @@ function standIn(start: AgentMessage[], introduced: string[] = [], say?: (params
   const footers: unknown[][] = []
   const notes: Array<{ sessions?: string[]; places?: string[]; dismissed?: string[] }> = []
   const dismissed: string[] = []
+  const ended: Array<{ module: string; session: string; at: string }> = []
   const bridge: Bridge = {
     async request(method, params = {}) {
       asked.push({ method, params })
       if (method === 'messages.mine') {
         const since = typeof params.since === 'number' ? params.since : 0
-        return { messages: kept.filter((one) => one.id > since), more: 0 }
+        return { messages: kept.filter((one) => one.id > since), more: 0, ended: [...ended] }
       }
       if (method === 'messages.post') {
         const one = message({ from: { module: ID, name: 'Agent Questions', session: null, place: { epic: null, parts: [], kehikko: null } }, to: params.to, body: params.body, once: true })
@@ -75,7 +76,7 @@ function standIn(start: AgentMessage[], introduced: string[] = [], say?: (params
       dismissed.push(...(add.dismissed ?? []))
     },
   }
-  return { bridge, store, asked, activity, footers, notes, kept }
+  return { bridge, store, asked, activity, footers, notes, kept, ended }
 }
 
 const settle = async () => {
@@ -301,6 +302,18 @@ describe('the Orchestrator page', () => {
     await settle()
     expect(screen.queryByText(/Sorting the tests/)).toBeNull()
     expect(screen.getByText(/Nothing new from your agent sessions/)).toBeTruthy()
+  })
+
+  test('a card leaves when the host says its session has ended; the session stays in the list (#1029)', async () => {
+    const report = message({ kind: 'report', body: 'Sorting the tests' })
+    const host = standIn([report])
+    render(<Orchestrator bridge={{ ...host.bridge, visible: true }} store={host.store} view="all" now={() => NOW} safetyMs={20} />)
+    await settle()
+    expect(screen.getByRole('region', { name: 'Working on' }).textContent).toContain('Sorting the tests')
+    host.ended.push({ module: 'kehikot.claude', session: report.from.session!, at: new Date(NOW).toISOString() })
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 60)))
+    expect(screen.queryByRole('region', { name: 'Working on' })?.textContent ?? '').not.toContain('Sorting the tests')
+    expect(screen.getByRole('list', { name: 'Agent sessions' }).textContent).toContain('Claude')
   })
 
   test('reads again only when the host’s news of messages moves: once per burst, never for the same news, and not while hidden', async () => {

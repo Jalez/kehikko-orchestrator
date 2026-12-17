@@ -93,6 +93,8 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
   const [refused, setRefused] = useState<ReadonlyMap<number, Refusal>>(new Map())
   /* The messages the person dismissed (#840, #1029): questions, reports and the last said in a session; kept in this module's machine folder. */
   const [dismissed, setDismissed] = useState<ReadonlySet<number>>(new Set())
+  /* When each session's work ended, as the host says with every read (protocol 2.193.0); an older host says none. */
+  const [ended, setEnded] = useState<ReadonlyMap<string, number>>(new Map())
   const [now, setNow] = useState(() => clock())
   /* Whether the first read of the messages has come back, or failed. */
   const [loaded, setLoaded] = useState(false)
@@ -116,6 +118,7 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
       for (let round = 0; round < 20; round++) {
         const got = messageMineResult.parse(await bridge.request('messages.mine', since === undefined ? {} : { since }))
         fresh.push(...got.messages)
+        setEnded(new Map(got.ended.map((one) => [keyOf(one), Date.parse(one.at)])))
         const newest = got.messages.at(-1)?.id
         if (newest !== undefined) since = newest
         if (!got.more || newest === undefined) break
@@ -187,7 +190,7 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
 
   /* ---- what is decided ---- */
 
-  const threads = useMemo(() => threadsOf(messages, now, dismissed), [messages, now, dismissed])
+  const threads = useMemo(() => threadsOf(messages, now, dismissed, ended), [messages, now, dismissed, ended])
   const visibleThreads = useMemo(() => shown(threads, view), [threads, view])
   const openThread = threads.find((one) => one.key === open) ?? null
 
