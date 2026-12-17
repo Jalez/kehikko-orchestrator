@@ -6,7 +6,9 @@ import {
   ANNOUNCE_EVERY_MS,
   EVERYONE,
   INTRO,
+  REPORT_KEPT_MS,
   WORKING_FOR_MS,
+  dismissalOf,
   activityItems,
   itemPlace,
   footerItems,
@@ -95,6 +97,32 @@ describe('threads', () => {
     expect(working(threadsOf([report], NOW))).toHaveLength(1)
     expect(threadsOf([report], NOW + WORKING_FOR_MS)[0]!.state).toBe('quiet')
     expect(threadsOf([report, message({ kind: 'question', body: '?' })], NOW)[0]!.state).toBe('asks')
+  })
+  test('a dismissed session is off every list until something new is said in it (#1029)', () => {
+    const report = message({ kind: 'report', body: 'Parser done' })
+    const note = message({ body: 'Pushed.' })
+    const [before] = threadsOf([report, note], NOW)
+    expect([before!.away, before!.state]).toEqual([false, 'working'])
+    const gone = new Set(dismissalOf(before!))
+    expect(gone).toEqual(new Set([report.id, note.id]))
+    const dismissed = threadsOf([report, note], NOW, gone)
+    expect([dismissed[0]!.away, dismissed[0]!.report, dismissed[0]!.state]).toEqual([true, null, 'quiet'])
+    for (const view of ['all', 'working', 'questions'] as const) expect(shown(dismissed, view)).toEqual([])
+    expect(working(dismissed)).toEqual([])
+    /* A note brings the session back, without the old report; a new report is shown. */
+    const noted = threadsOf([report, note, message({ body: 'One more thing' })], NOW, gone)
+    expect([noted[0]!.away, noted[0]!.report]).toEqual([false, null])
+    expect(threadsOf([report, note, message({ kind: 'report', body: 'Lexer' })], NOW, gone)[0]!.report?.body).toBe('Lexer')
+  })
+  test('what a session last reported ends by itself after a day; a question waiting never does (#1029)', () => {
+    const report = message({ kind: 'report', body: 'Parser' })
+    const later = NOW - 60_000 + REPORT_KEPT_MS
+    expect(shown(threadsOf([report], later - 1), 'working')).toHaveLength(1)
+    const [ended] = threadsOf([report], later)
+    expect([ended!.away, ended!.report]).toEqual([true, null])
+    const question = message({ kind: 'question', body: 'Which?' })
+    const [asks] = threadsOf([report, question], later, new Set([report.id]))
+    expect([asks!.away, asks!.state]).toEqual([false, 'asks'])
   })
   test('the open question typed words answer is the newest unanswered one', () => {
     const q1 = message({ kind: 'question', body: 'one?' })

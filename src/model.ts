@@ -75,8 +75,10 @@ export interface Thread {
   messages: AgentMessage[]
   /** Its questions, oldest first, with their answers. */
   questions: Question[]
-  /** What it last reported, or null. */
+  /** What it last reported working on; null when it reported nothing, or that ended (`REPORT_KEPT_MS`) or was dismissed. */
   report: AgentMessage | null
+  /** Off the lists: no question waits, and the person dismissed it as it stands or nothing was said in it for `REPORT_KEPT_MS`. Anything new said in it brings it back. */
+  away: boolean
   state: ThreadState
   /** When anything last happened in it (ms). */
   last: number
@@ -86,6 +88,9 @@ export interface Thread {
 
 /** How long after its last report a session is still "working" for the board, without other news. */
 export const WORKING_FOR_MS = 30 * 60_000
+
+/** How long a report, and a conversation with nothing waiting, stays on the lists without other news: a day-old report says nothing of now. */
+export const REPORT_KEPT_MS = 24 * 60 * 60_000
 
 const at = (message: AgentMessage): number => Date.parse(message.at) || 0
 
@@ -118,7 +123,7 @@ export function threadsOf(messages: readonly AgentMessage[], now: number, dismis
     let thread = byKey.get(key)
     if (!thread) {
       const ref = key === EVERYONE ? null : refOf(key)
-      thread = { key, ref, name: key === EVERYONE ? 'Everyone' : ref!.module, place: { epic: null, kehikko: null }, messages: [], questions: [], report: null, state: 'quiet', last: 0, waitingSince: null }
+      thread = { key, ref, name: key === EVERYONE ? 'Everyone' : ref!.module, place: { epic: null, kehikko: null }, messages: [], questions: [], report: null, away: false, state: 'quiet', last: 0, waitingSince: null }
       byKey.set(key, thread)
     }
     thread.messages.push(message)
@@ -132,6 +137,8 @@ export function threadsOf(messages: readonly AgentMessage[], now: number, dismis
   }
   for (const thread of byKey.values()) {
     const open = thread.questions.filter(isOpen)
+    if (thread.report && (dismissed.has(thread.report.id) || now - at(thread.report) >= REPORT_KEPT_MS)) thread.report = null
+    thread.away = !open.length && (dismissed.has(thread.messages.at(-1)!.id) || now - thread.last >= REPORT_KEPT_MS)
     thread.waitingSince = open.length ? at(open[0]!.message) : null
     thread.state = open.length ? 'asks' : thread.report && now - at(thread.report) < WORKING_FOR_MS ? 'working' : 'quiet'
   }
@@ -249,11 +256,14 @@ export function footerItems(threads: readonly Thread[], trouble: string | null):
   return items
 }
 
-/** Which threads a view shows. */
+/** What dismissing a thread keeps: the report it shows and the last thing said in it, by id. */
+export const dismissalOf = (thread: Thread): number[] => [...new Set([...(thread.report ? [thread.report.id] : []), ...thread.messages.slice(-1).map((one) => one.id)])]
+
+/** Which threads a view shows: never one that is away. */
 export function shown(threads: readonly Thread[], view: View): Thread[] {
   if (view === 'questions') return threads.filter((one) => one.state === 'asks')
-  if (view === 'working') return threads.filter((one) => one.report !== null)
-  return [...threads]
+  if (view === 'working') return threads.filter((one) => one.report !== null && !one.away)
+  return threads.filter((one) => !one.away)
 }
 
 /* ---------------------------------------------------------------- *

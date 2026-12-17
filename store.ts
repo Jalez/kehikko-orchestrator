@@ -63,7 +63,7 @@ export function writeSetting(dir: string, key: string, value: unknown): string |
 export const INTRODUCED_MOST = 2000
 /** How many places one project remembers having announced itself at. */
 export const ANNOUNCED_MOST = 200
-/** How many dismissed questions one project remembers; the oldest go first. */
+/** How many dismissed messages one project remembers; the oldest go first. */
 export const DISMISSED_MOST = 2000
 
 export interface Introduced {
@@ -71,7 +71,7 @@ export interface Introduced {
   sessions: Record<string, number>
   /** A kehikko's key → when this module last announced itself there (ms). */
   places: Record<string, number>
-  /** A question's message id → when the person dismissed it here without answering (ms) (#840). */
+  /** A message's id → when the person dismissed it here (ms): a question (#840), a report, or the last thing said in a session (#1029). */
   dismissed: Record<string, number>
 }
 

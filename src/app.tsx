@@ -9,6 +9,7 @@ import {
   INTRO,
   NOT_ALLOWED,
   activityItems,
+  dismissalOf,
   footerItems,
   headerItems,
   keyOf,
@@ -90,7 +91,7 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
   const [trouble, setTrouble] = useState<string | null>(null)
   /* Why the person's last answer to a question was not sent, by the question's id: said on the question (#834). */
   const [refused, setRefused] = useState<ReadonlyMap<number, Refusal>>(new Map())
-  /* The questions the person dismissed without answering (#840), kept in this module's machine folder. */
+  /* The messages the person dismissed (#840, #1029): questions, reports and the last said in a session; kept in this module's machine folder. */
   const [dismissed, setDismissed] = useState<ReadonlySet<number>>(new Set())
   const [now, setNow] = useState(() => clock())
   /* Whether the first read of the messages has come back, or failed. */
@@ -233,6 +234,11 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
         setDismissed((was) => new Set([...was, question.id]))
         if (project) void store.note(project, { dismissed: [String(question.id)] }).catch(() => {})
       },
+      dismissThread: (thread) => {
+        const ids = dismissalOf(thread)
+        setDismissed((was) => new Set([...was, ...ids]))
+        if (project) void store.note(project, { dismissed: ids.map(String) }).catch(() => {})
+      },
     }),
     [refused, bridge, project, store],
   )
@@ -331,7 +337,7 @@ export function Orchestrator({ bridge, news = '', store = serverIntroStore, view
           ))}
         </section>
       ) : null}
-      <ThreadList threads={visibleThreads} open={open} onOpen={setOpen} now={now} />
+      <ThreadList threads={visibleThreads} away={threads.filter((one) => one.away).length} open={open} onOpen={setOpen} now={now} />
     </>
   )
 

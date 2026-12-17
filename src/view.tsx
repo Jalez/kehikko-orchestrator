@@ -49,14 +49,35 @@ export interface Refusals {
   openSetting(): void
   /** Take a question off the list without answering it (#840). The session is not told. */
   dismiss(question: AgentMessage): void
+  /** Take a session off the lists until something new is said in it. The session is not told. */
+  dismissThread(thread: Thread): void
 }
-export const RefusalsContext = createContext<Refusals>({ of: () => null, openSetting: () => {}, dismiss: () => {} })
+export const RefusalsContext = createContext<Refusals>({ of: () => null, openSetting: () => {}, dismiss: () => {}, dismissThread: () => {} })
 
 /** Dismiss: the person's way to clear a question that no longer applies or was answered elsewhere (#840). */
 function Dismiss({ question }: { question: AgentMessage }) {
   const { dismiss } = useContext(RefusalsContext)
   return (
     <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => dismiss(question)} title="Take it off the list without answering. The session is not told." data-dismiss={question.id}>
+      Dismiss
+    </Button>
+  )
+}
+
+/** Dismiss, for a session with no question waiting: the person's way to clear what it last reported. */
+function DismissThread({ thread, className }: { thread: Thread; className?: string }) {
+  const { dismissThread } = useContext(RefusalsContext)
+  if (thread.state === 'asks') return null
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      className={cn('text-muted-foreground shrink-0', className)}
+      onClick={() => dismissThread(thread)}
+      aria-label={`Dismiss ${thread.name}${thread.ref ? ` ${shortId(thread.ref.session)}` : ''}`}
+      title="Take it off the list until something new is said. The session is not told."
+      data-dismiss-thread={thread.key}
+    >
       Dismiss
     </Button>
   )
@@ -118,7 +139,11 @@ export function QuestionCard({ thread, question, choose, busy, now, onOpen }: { 
   )
 }
 
-export function ThreadList({ threads, open, onOpen, now }: { threads: Thread[]; open: string | null; onOpen: (key: string) => void; now: number }) {
+/** `away`: how many sessions are off the list. */
+export function ThreadList({ threads, away = 0, open, onOpen, now }: { threads: Thread[]; away?: number; open: string | null; onOpen: (key: string) => void; now: number }) {
+  if (!threads.length && away) {
+    return <p className="text-muted-foreground p-3 text-sm">Nothing new from your agent sessions. One you dismissed, or that said nothing for a day, is back here when it writes again.</p>
+  }
   if (!threads.length) {
     return <p className="text-muted-foreground p-3 text-sm">No agent session has written here yet. Sessions on this kehikko are told to send their questions and reports here.</p>
   }
@@ -127,12 +152,12 @@ export function ThreadList({ threads, open, onOpen, now }: { threads: Thread[]; 
       {threads.map((thread) => {
         const last = thread.messages.at(-1)
         return (
-          <li key={thread.key}>
+          <li key={thread.key} className={cn('flex min-w-0 items-end', open === thread.key && 'bg-accent')}>
             <button
               type="button"
               onClick={() => onOpen(thread.key)}
               aria-current={open === thread.key ? 'true' : undefined}
-              className={cn('hover:bg-accent focus-visible:ring-ring/50 flex w-full min-w-0 flex-col gap-0.5 px-3 py-2 text-left outline-none focus-visible:ring-[3px]', open === thread.key && 'bg-accent')}
+              className={cn('hover:bg-accent focus-visible:ring-ring/50 flex min-w-0 flex-1 flex-col gap-0.5 px-3 py-2 text-left outline-none focus-visible:ring-[3px]', open === thread.key && 'bg-accent')}
               data-thread={thread.key}
             >
               <span className="flex min-w-0 items-center gap-1.5">
@@ -148,6 +173,7 @@ export function ThreadList({ threads, open, onOpen, now }: { threads: Thread[]; 
               </span>
               {thread.report ? <span className="truncate text-xs">Working on: {thread.report.body}</span> : null}
             </button>
+            <DismissThread thread={thread} className="mr-1.5 mb-1" />
           </li>
         )
       })}
@@ -207,7 +233,7 @@ export function ThreadView({ thread, choose, busy, now }: { thread: Thread; choo
 }
 
 export function Board({ threads, now }: { threads: Thread[]; now: number }) {
-  const reporting = threads.filter((one) => one.report)
+  const reporting = threads.filter((one) => one.report && !one.away)
   return (
     <section aria-label="Working on" className="p-3">
       <h2 className="text-muted-foreground mb-1.5 text-xs font-medium tracking-wide uppercase">Working on</h2>
@@ -223,12 +249,15 @@ export function Board({ threads, now }: { threads: Thread[]; now: number }) {
                 </span>
               </span>
               <span className="break-words">{thread.report!.body}</span>
-              <span className="text-muted-foreground text-xs">{ago(Date.parse(thread.report!.at), now)}</span>
+              <span className="text-muted-foreground flex items-center text-xs">
+                {ago(Date.parse(thread.report!.at), now)}
+                <DismissThread thread={thread} className="ml-auto" />
+              </span>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="text-muted-foreground text-sm">No session has reported what it is working on yet.</p>
+        <p className="text-muted-foreground text-sm">No session says it is working on anything now.</p>
       )}
     </section>
   )
